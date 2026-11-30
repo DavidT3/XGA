@@ -201,32 +201,40 @@ class TestThermodynamicProfiles(unittest.TestCase):
 
     def _make_temp_model(self) -> SimpleVikhlininTemperature1D:
         """Create a fitted SimpleVikhlininTemperature1D instance with deterministic parameter posteriors."""
+        # Instantiate the temperature model with the reference starting parameters
         model = SimpleVikhlininTemperature1D(
             x_unit="kpc",
             y_unit="keV",
             cust_start_pars=self.temp_model_ref.start_pars,
         )
+        # Populate synthetic MCMC parameter posterior distributions with tight Gaussian scatter so model evaluation
+        #  and derivative propagation work without running a full MCMC chain in unit tests
         rng = np.random.default_rng(42)
         model.par_dists = [
             Quantity(rng.normal(p.value, max(abs(p.value) * 1e-4, 1e-6), self.num_samples), p.unit)
             for p in model.model_pars
         ]
+        # Mark the model as a completed, successful MCMC fit so XGA profile classes accept it directly
         model.success = True
         model.fit_method = "mcmc"
         return model
 
     def _make_dens_model(self) -> KingProfile1D:
         """Create a fitted KingProfile1D instance with deterministic parameter posteriors."""
+        # Instantiate the density model with the reference starting parameters
         model = KingProfile1D(
             x_unit="kpc",
             y_unit="1/cm^3",
             cust_start_pars=self.dens_model_ref.start_pars,
         )
+        # Populate synthetic MCMC parameter posterior distributions with tight Gaussian scatter so model evaluation
+        #  and derivative propagation work without running a full MCMC chain in unit tests
         rng = np.random.default_rng(43)
         model.par_dists = [
             Quantity(rng.normal(p.value, max(abs(p.value) * 1e-4, 1e-6), self.num_samples), p.unit)
             for p in model.model_pars
         ]
+        # Mark the model as a completed, successful MCMC fit so XGA profile classes accept it directly
         model.success = True
         model.fit_method = "mcmc"
         return model
@@ -240,8 +248,10 @@ class TestThermodynamicProfiles(unittest.TestCase):
         with_model: bool = False,
     ) -> GasTemperature3D | ProjectedGasTemperature1D:
         """Construct a synthetic 3D or projected temperature profile evaluated from the reference model."""
+        # Evaluate the reference temperature model at the requested radii with small (0.1%) uncertainties
         vals = self.temp_model_ref(radii).flatten()
         vals_err = vals * 1e-3
+        # Select either the 1D projected or 3D deprojected temperature profile class and instantiate it
         prof_cls = ProjectedGasTemperature1D if projected else GasTemperature3D
         prof = prof_cls(
             radii,
@@ -254,6 +264,7 @@ class TestThermodynamicProfiles(unittest.TestCase):
             values_err=vals_err,
             deg_radii=deg_radii,
         )
+        # Attach a pre-populated fitted temperature model if requested by the test
         if with_model:
             prof.add_model_fit(self._make_temp_model(), "mcmc")
         return prof
@@ -266,8 +277,10 @@ class TestThermodynamicProfiles(unittest.TestCase):
         with_model: bool = False,
     ) -> GasDensity3D:
         """Construct a synthetic 3D gas number density profile evaluated from the reference King model."""
+        # Evaluate the reference King density model at the requested radii with small (0.1%) uncertainties
         vals = self.dens_model_ref(radii).flatten()
         vals_err = vals * 1e-3
+        # GasDensity3D requires an associated generation profile (e.g. APECNormalisation1D for onion deprojection)
         apec_norm = APECNormalisation1D(
             radii,
             Quantity(np.full(len(radii), 1e-3), "cm^-5"),
@@ -292,6 +305,7 @@ class TestThermodynamicProfiles(unittest.TestCase):
             values_err=vals_err,
             deg_radii=deg_radii,
         )
+        # Attach a pre-populated fitted King density model if requested by the test
         if with_model:
             prof.add_model_fit(self._make_dens_model(), "mcmc")
         return prof
@@ -355,6 +369,8 @@ class TestThermodynamicProfiles(unittest.TestCase):
                 deg_radii=single_deg,
             )
 
+        # Passing a single-element custom radii array to HydrostaticMass, SpecificEntropy, or ThermalPressure must also
+        #  raise ValueError because at least 2 radial data points are required to define a 1D profile
         temp_prof = self._make_temp_profile(self.r_fine, self.r_fine_err, self.deg_fine)
         dens_prof = self._make_dens_profile(self.r_fine, self.r_fine_err, self.deg_fine)
         for prof_cls in (HydrostaticMass, SpecificEntropy, ThermalPressure):
@@ -373,17 +389,22 @@ class TestThermodynamicProfiles(unittest.TestCase):
         test_out_path = os.path.join(MISC_OUTPUT_TESTS, self.id())
         os.makedirs(test_out_path, exist_ok=True)
 
+        # Create 3D temperature, projected temperature, and 3D density profiles on the same 6-bin fine radial grid
         temp_3d = self._make_temp_profile(self.r_fine, self.r_fine_err, self.deg_fine, projected=False)
         temp_proj = self._make_temp_profile(self.r_fine, self.r_fine_err, self.deg_fine, projected=True)
         dens_3d = self._make_dens_profile(self.r_fine, self.r_fine_err, self.deg_fine)
 
+        # Save diagnostic views of the input temperature and density profiles
         temp_3d.save_view(os.path.join(test_out_path, "input_temp_3d_fine.png"))
         dens_3d.save_view(os.path.join(test_out_path, "input_dens_3d_fine.png"))
 
+        # Analytical expected specific entropy (K = T * n_e^(-2/3)) and thermal pressure (P = T * n_e) at the fine grid
         expected_entropy = (temp_3d.values * (dens_3d.values ** (-2.0 / 3.0))).to("keV cm^2")
         expected_pressure = (temp_3d.values * dens_3d.values).to("keV / cm^3")
 
+        # Verify both direct bin-matched (interp_data=False) and interpolated (interp_data=True) data-driven modes
         for interp_flag in (False, True):
+            # Construct a data-driven hydrostatic mass profile and verify its radial grid and positive mass values
             hm = HydrostaticMass(
                 temp_3d,
                 dens_3d,
@@ -394,6 +415,7 @@ class TestThermodynamicProfiles(unittest.TestCase):
             self.assertTrue(np.all(hm.values > Quantity(0.0, "Msun")))
             hm.save_view(os.path.join(test_out_path, f"hm_equal_interp_{interp_flag}.png"))
 
+            # SpecificEntropy and ThermalPressure accept both 3D deprojected and 1D projected temperature profiles
             for t_label, t_prof in (("3d", temp_3d), ("proj", temp_proj)):
                 se = SpecificEntropy(
                     t_prof,
@@ -420,12 +442,16 @@ class TestThermodynamicProfiles(unittest.TestCase):
         test_out_path = os.path.join(MISC_OUTPUT_TESTS, self.id())
         os.makedirs(test_out_path, exist_ok=True)
 
+        # Construct input profiles where density is finer than temperature and vice versa over the same [70, 430] kpc
+        #  outer annulus bounds
         temp_coarse = self._make_temp_profile(self.r_coarse, self.r_coarse_err, self.deg_coarse)
         dens_fine = self._make_dens_profile(self.r_fine, self.r_fine_err, self.deg_fine)
 
         temp_fine = self._make_temp_profile(self.r_fine, self.r_fine_err, self.deg_fine)
         dens_coarse = self._make_dens_profile(self.r_coarse, self.r_coarse_err, self.deg_coarse)
 
+        # In both grid pairings and both interpolation modes, the output profile should automatically adopt the finer
+        #  radial grid (self.r_fine) and produce positive physical values
         for grid_label, t_prof, d_prof in (
             ("temp_coarse_dens_fine", temp_coarse, dens_fine),
             ("temp_fine_dens_coarse", temp_fine, dens_coarse),
@@ -460,9 +486,13 @@ class TestThermodynamicProfiles(unittest.TestCase):
         test_out_path = os.path.join(MISC_OUTPUT_TESTS, self.id())
         os.makedirs(test_out_path, exist_ok=True)
 
+        # Pair a 3-bin coarse temperature profile (outer bound 430 kpc) with a 7-bin extended density profile whose
+        #  outermost bin centre (460 kpc) lies beyond the coarse temperature profile's outer annulus boundary
         temp_coarse = self._make_temp_profile(self.r_coarse, self.r_coarse_err, self.deg_coarse)
         dens_ext = self._make_dens_profile(self.r_extended, self.r_extended_err, self.deg_extended)
 
+        # Automatic radius selection must emit a UserWarning and truncate the 460 kpc bin so the resulting profile
+        #  matches the 6-bin self.r_fine grid
         for interp_flag in (False, True):
             for prof_cls in (HydrostaticMass, SpecificEntropy, ThermalPressure):
                 with self.assertWarns(UserWarning):
@@ -482,6 +512,7 @@ class TestThermodynamicProfiles(unittest.TestCase):
         test_out_path = os.path.join(MISC_OUTPUT_TESTS, self.id())
         os.makedirs(test_out_path, exist_ok=True)
 
+        # Create input temperature and density profiles with pre-populated MCMC model fits attached
         temp_prof = self._make_temp_profile(self.r_fine, self.r_fine_err, self.deg_fine, with_model=True)
         dens_prof = self._make_dens_profile(self.r_fine, self.r_fine_err, self.deg_fine, with_model=True)
 
@@ -490,6 +521,12 @@ class TestThermodynamicProfiles(unittest.TestCase):
         r_custom_err = Quantity(np.full(len(r_custom), 20.0), "kpc")
         deg_custom = rad_to_ang(r_custom, z=self.z)
 
+        # Test all five combinations of (temperature_model, density_model, interp_data):
+        #  1. Both models specified (evaluated at custom radii)
+        #  2. Temperature model + interpolated density data (evaluated at custom radii)
+        #  3. Temperature model + bin-matched density data (evaluated at fine profile radii)
+        #  4. Interpolated temperature data + density model (evaluated at custom radii)
+        #  5. Bin-matched temperature data + density model (evaluated at fine profile radii)
         model_combos = [
             ("simple_vikhlinin_temp", "king", False, r_custom, r_custom_err, deg_custom),
             ("simple_vikhlinin_temp", None, True, r_custom, r_custom_err, deg_custom),
@@ -1092,6 +1129,8 @@ class TestThermodynamicProfiles(unittest.TestCase):
             )
 
         # ------------------- 4. Distribution viewers (view_*_dist) -------------------
+        # Each view_*_dist method calls plt.show() directly rather than returning or saving a figure, so we patch
+        #  matplotlib.pyplot.show to prevent blocking interactive GUI windows from opening during automated test runs
         with patch("matplotlib.pyplot.show") as mock_show:
             hm_mod.view_mass_dist(r_out_s)
             plt.close("all")

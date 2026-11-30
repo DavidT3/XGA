@@ -1321,6 +1321,7 @@ class BaseProfile1D:
                 f"as values. The shape of radii_err is {r_err_shape} where radii is {radii.shape}, and the shape "
                 f"of values_err is {v_err_shape} where values is {values.shape}"
             )
+        # Making sure there are at least two data points, as a 1D profile cannot be defined with a single radius
         elif len(radii) < 2:
             raise ValueError("A profile must have at least two data points.")
 

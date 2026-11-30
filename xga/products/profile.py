@@ -2159,6 +2159,9 @@ class HydrostaticMass(BaseProfile1D):
         else:
             radii = radii.to("kpc")
             radii_err = radii_err.to("kpc")
+        # Even though BaseProfile1D.__init__ also checks that len(radii) >= 2, super().__init__() is called at the
+        #  end of this __init__ after self.mass(radii) has been evaluated and indexed into as a 2D array (mass[0, :]).
+        #  Because self.mass() squeezes 1-element 1D radius arrays to 1D, we must validate len(radii) >= 2 up front.
         if radii.ndim != 1 or len(radii) < 2:
             raise ValueError("A profile must have at least two data points.")
         # super().__init__() cannot be called until after self.mass() has evaluated the profile values, but both
@@ -2534,13 +2537,19 @@ class HydrostaticMass(BaseProfile1D):
             )
 
         elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the density profile
             d_bnds = np.vstack([self.density_profile.annulus_bounds[0:-1], self.density_profile.annulus_bounds[1:]]).T
 
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
             d_match = (radius[..., None] >= d_bnds[:, 0]) & (radius[..., None] < d_bnds[:, 1])
             d_match[..., -1] |= radius == d_bnds[-1, 1]
             d_inds = np.where(d_match)[-1]
             if len(d_inds) != radius.size:
-                raise ValueError("Some radii are outside the density profile's annular bounds.")
+                raise ValueError(
+                    "Some requested radii are outside the density profile's annular bounds; without a fitted model or "
+                    "interpolation enabled, each requested radius must fall within a measured density annulus."
+                )
 
             dens_data_real = self.density_profile.generate_data_realisations(self._num_samples)
             dens = dens_data_real[:, d_inds].T
@@ -2595,15 +2604,22 @@ class HydrostaticMass(BaseProfile1D):
         #  means that each radius will be paired with the temperature realizations whose radial coverage it falls
         #  within.
         elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the temperature profile
             t_bnds = np.vstack(
                 [self.temperature_profile.annulus_bounds[0:-1], self.temperature_profile.annulus_bounds[1:]]
             ).T
 
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
             t_match = (radius[..., None] >= t_bnds[:, 0]) & (radius[..., None] < t_bnds[:, 1])
             t_match[..., -1] |= radius == t_bnds[-1, 1]
             t_inds = np.where(t_match)[-1]
             if len(t_inds) != radius.size:
-                raise ValueError("Some radii are outside the temperature profile's annular bounds.")
+                raise ValueError(
+                    "Some requested radii are outside the temperature profile's annular bounds; without a fitted "
+                    "model or interpolation enabled, each requested radius must fall within a measured temperature "
+                    "annulus."
+                )
 
             temp_data_real = self.temperature_profile.generate_data_realisations(self._num_samples)
             temp = temp_data_real[:, t_inds].T
@@ -3614,6 +3630,10 @@ class SpecificEntropy(BaseProfile1D):
         else:
             radii = radii.to("kpc")
             radii_err = radii_err.to("kpc")
+        # Even though BaseProfile1D.__init__ also checks that len(radii) >= 2, super().__init__() is called at the
+        #  end of this __init__ after self.entropy(radii) has been evaluated and indexed into as a 2D array
+        #  (ent[0, :]). Because self.entropy() squeezes 1-element 1D radius arrays to 1D, we must validate
+        #  len(radii) >= 2 up front.
         if radii.ndim != 1 or len(radii) < 2:
             raise ValueError("A profile must have at least two data points.")
         # super().__init__() cannot be called until after self.entropy() has evaluated the profile values, but both
@@ -3861,13 +3881,19 @@ class SpecificEntropy(BaseProfile1D):
             )
 
         elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the density profile
             d_bnds = np.vstack([self.density_profile.annulus_bounds[0:-1], self.density_profile.annulus_bounds[1:]]).T
 
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
             d_match = (calc_rad[..., None] >= d_bnds[:, 0]) & (calc_rad[..., None] < d_bnds[:, 1])
             d_match[..., -1] |= calc_rad == d_bnds[-1, 1]
             d_inds = np.where(d_match)[-1]
             if len(d_inds) != calc_rad.size:
-                raise ValueError("Some radii are outside the density profile's annular bounds.")
+                raise ValueError(
+                    "Some requested radii are outside the density profile's annular bounds; without a fitted model or "
+                    "interpolation enabled, each requested radius must fall within a measured density annulus."
+                )
 
             dens_data_real = self.density_profile.generate_data_realisations(self._num_samples)
             dens = dens_data_real[:, d_inds].T
@@ -3916,15 +3942,22 @@ class SpecificEntropy(BaseProfile1D):
             )
 
         elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the temperature profile
             t_bnds = np.vstack(
                 [self.temperature_profile.annulus_bounds[0:-1], self.temperature_profile.annulus_bounds[1:]]
             ).T
 
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
             t_match = (calc_rad[..., None] >= t_bnds[:, 0]) & (calc_rad[..., None] < t_bnds[:, 1])
             t_match[..., -1] |= calc_rad == t_bnds[-1, 1]
             t_inds = np.where(t_match)[-1]
             if len(t_inds) != calc_rad.size:
-                raise ValueError("Some radii are outside the temperature profile's annular bounds.")
+                raise ValueError(
+                    "Some requested radii are outside the temperature profile's annular bounds; without a fitted "
+                    "model or interpolation enabled, each requested radius must fall within a measured temperature "
+                    "annulus."
+                )
 
             temp_data_real = self.temperature_profile.generate_data_realisations(self._num_samples)
             temp = temp_data_real[:, t_inds].T
@@ -4373,6 +4406,10 @@ class ThermalPressure(BaseProfile1D):
         else:
             radii = radii.to("kpc")
             radii_err = radii_err.to("kpc")
+        # Even though BaseProfile1D.__init__ also checks that len(radii) >= 2, super().__init__() is called at the
+        #  end of this __init__ after self.pressure(radii) has been evaluated and indexed into as a 2D array
+        #  (press[0, :]). Because self.pressure() squeezes 1-element 1D radius arrays to 1D, we must validate
+        #  len(radii) >= 2 up front.
         if radii.ndim != 1 or len(radii) < 2:
             raise ValueError("A profile must have at least two data points.")
         # super().__init__() cannot be called until after self.pressure() has evaluated the profile values, but both
@@ -4622,13 +4659,19 @@ class ThermalPressure(BaseProfile1D):
             )
 
         elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the density profile
             d_bnds = np.vstack([self.density_profile.annulus_bounds[0:-1], self.density_profile.annulus_bounds[1:]]).T
 
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
             d_match = (calc_rad[..., None] >= d_bnds[:, 0]) & (calc_rad[..., None] < d_bnds[:, 1])
             d_match[..., -1] |= calc_rad == d_bnds[-1, 1]
             d_inds = np.where(d_match)[-1]
             if len(d_inds) != calc_rad.size:
-                raise ValueError("Some radii are outside the density profile's annular bounds.")
+                raise ValueError(
+                    "Some requested radii are outside the density profile's annular bounds; without a fitted model or "
+                    "interpolation enabled, each requested radius must fall within a measured density annulus."
+                )
 
             dens_data_real = self.density_profile.generate_data_realisations(self._num_samples)
             dens = dens_data_real[:, d_inds].T
@@ -4676,15 +4719,22 @@ class ThermalPressure(BaseProfile1D):
             )
 
         elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the temperature profile
             t_bnds = np.vstack(
                 [self.temperature_profile.annulus_bounds[0:-1], self.temperature_profile.annulus_bounds[1:]]
             ).T
 
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
             t_match = (calc_rad[..., None] >= t_bnds[:, 0]) & (calc_rad[..., None] < t_bnds[:, 1])
             t_match[..., -1] |= calc_rad == t_bnds[-1, 1]
             t_inds = np.where(t_match)[-1]
             if len(t_inds) != calc_rad.size:
-                raise ValueError("Some radii are outside the temperature profile's annular bounds.")
+                raise ValueError(
+                    "Some requested radii are outside the temperature profile's annular bounds; without a fitted "
+                    "model or interpolation enabled, each requested radius must fall within a measured temperature "
+                    "annulus."
+                )
 
             temp_data_real = self.temperature_profile.generate_data_realisations(self._num_samples)
             temp = temp_data_real[:, t_inds].T
