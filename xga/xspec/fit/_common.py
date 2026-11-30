@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 11/11/26, 2:06 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 11/30/26, 4:14 PM. Copyright (c) The Contributors.
 
 import os
 from collections.abc import Sequence
@@ -336,10 +336,10 @@ def _pregen_annular_spectra(
                 cross_arf(
                     sources,
                     radii[tel],
-                    group_spec,
-                    min_counts,
-                    min_sn,
-                    over_sample,
+                    group_spec=group_spec,
+                    min_counts=min_counts,
+                    min_sn=min_sn,
+                    over_sample=over_sample,
                     detmap_bin=cross_arf_detmap_bin,
                     num_cores=num_cores,
                 )

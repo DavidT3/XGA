@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 11/24/26, 9:10 AM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 11/30/26, 4:15 PM. Copyright (c) The Contributors.
 """
 The xga.generate.sas.spec module implements wrapper functions for SAS tools that generate spectroscopic data
 products (i.e. spectra, background spectra, RMFs, and ARFs). As these functions wrap SAS tools specifically, they
@@ -11,6 +11,7 @@ from copy import copy
 from itertools import permutations
 from random import randint
 from typing import Any
+from warnings import warn
 
 import numpy as np
 from astropy.units import Quantity
@@ -988,6 +989,8 @@ def spectrum_set(
 def cross_arf(
     sources: BaseSource | BaseSample | list[BaseSource],
     radii: list[Quantity] | Quantity,
+    max_sep: Quantity | int | list[Quantity | int | None] | np.ndarray | None = Quantity(60, "arcsec"),
+    cross_arf_pairs: list | np.ndarray | None = None,
     group_spec: bool = True,
     min_counts: int = 5,
     min_sn: float | None = None,
@@ -1004,11 +1007,26 @@ def cross_arf(
     fitting processes and so that the user can examine them with a plotting method and by retrieving effective
     area values from them.
 
-    :param BaseSource/BaseSample sources: A single source object, or a sample of sources.
+    By default, cross-ARFs are only generated for pairs of annuli whose centres are separated by at most 60 arcseconds
+    (note that this default value may change in future versions of XGA). All possible cross-ARF pairs can be generated
+    by passing ``max_sep=None``, or an explicit set of directional annulus ID pairs can be passed via
+    ``cross_arf_pairs``.
+
+    :param BaseSource/BaseSample/List[BaseSource] sources: A single source object, or a sample/list of sources.
     :param List[Quantity]/Quantity radii: A list of non-scalar quantities containing the boundary radii of the
         annuli for the sources. A single quantity containing at least three radii may be passed if one source
         is being analysed, but for multiple sources there should be a quantity (with at least three radii), PER
         source. This is used to help retrieve the correct annular spectrum.
+    :param Quantity/int/List[Quantity | int | None]/np.ndarray/None max_sep: The maximum separation between annuli
+        for which a cross-ARF will be generated. This may be passed as a Quantity (measured between annulus centres,
+        in angular or proper distance units; scalar or one per source), an integer >= 1 specifying the maximum
+        separation in number of annuli (``abs(src_ann_id - cross_ann_id) <= max_sep``; scalar or one per source),
+        or None to generate cross-ARFs for all annulus combinations. Default is ``Quantity(60, 'arcsec')`` (note
+        that this default may be updated in the future). Ignored if ``cross_arf_pairs`` is passed.
+    :param list/np.ndarray/None cross_arf_pairs: An explicit specification of directional ``[src_ann_id, cross_ann_id]``
+        annulus ID pairs for which cross-ARFs should be generated (e.g. ``[[0, 1], [1, 0], [1, 2]]`` or the
+        equivalent 2D numpy array for a single source, or a list/array containing one such 2D structure per source
+        when analysing multiple sources). When passed, ``max_sep`` is ignored. Default is None.
     :param bool group_spec: A boolean flag that sets whether the spectra are grouped or not. This is used to help
         retrieve the correct annular spectrum.
     :param float min_counts: If retrieving a grouped spectrum, this is the minimum number of counts per channel.
@@ -1027,7 +1045,8 @@ def cross_arf(
         cause dramatically slower calculations.
     :param int num_cores: The number of cores to use, default is set to 90% of available.
     :param bool disable_progress: Setting this to true will turn off the SAS generation progress bar.
-    :return:
+    :return: SAS command execution arguments consumed by the ``@sas_call`` decorator.
+    :rtype: Tuple[List[Any], bool, bool, int, List[Any], List[Any], List[Any], bool]
     """
     # If it's a single source I put it into an iterable object (i.e. a list), just for convenience
     if isinstance(sources, BaseSource):
@@ -1057,6 +1076,140 @@ def cross_arf(
     #  of quantities - as expected by the rest of the function
     if isinstance(radii, Quantity):
         radii = [radii]
+
+    # Note: The default max_sep of Quantity(60, 'arcsec') is provisional and may be changed in future versions.
+    is_default_max_sep = (
+        isinstance(max_sep, Quantity)
+        and max_sep.isscalar
+        and max_sep.unit.is_equivalent("arcsec")
+        and bool(max_sep == Quantity(60, "arcsec"))
+    )
+
+    parsed_pairs: list[list[tuple[int, int]]] | None = None
+    parsed_max_sep: list[Quantity | int | None] = [None] * len(sources)
+
+    if cross_arf_pairs is not None:
+        if not is_default_max_sep:
+            warn(
+                "Both a non-default 'max_sep' and 'cross_arf_pairs' were passed; 'max_sep' will be ignored in "
+                "favour of the explicitly specified 'cross_arf_pairs'.",
+                stacklevel=2,
+            )
+
+        if not isinstance(cross_arf_pairs, (list, np.ndarray)):
+            raise TypeError(
+                "The 'cross_arf_pairs' argument must be a list or numpy array of directional annulus ID pairs, or None."
+            )
+        if len(cross_arf_pairs) == 0:
+            raise ValueError("The 'cross_arf_pairs' argument cannot be empty.")
+
+        first_elem = cross_arf_pairs[0]
+        if not isinstance(first_elem, (list, tuple, np.ndarray)):
+            raise ValueError(
+                "Each source entry in 'cross_arf_pairs' must be a 2D list or array of directional "
+                "[src_ann_id, cross_ann_id] pairs (e.g. [[0, 1], [1, 0]])."
+            )
+
+        # Determine whether cross_arf_pairs is a single 2D collection of [src_ann_id, cross_ann_id] pairs
+        #  (e.g. [[1, 2], [1, 3]]) or a per-source list/array of 2D pair collections
+        if len(first_elem) == 0 or not isinstance(first_elem[0], (list, tuple, np.ndarray)):
+            if len(sources) != 1:
+                raise ValueError(
+                    "You may only pass a single set of pairs for 'cross_arf_pairs' if you are only analysing "
+                    f"one source. You are attempting to generate cross-ARFs for {len(sources)} sources, so please "
+                    f"pass a list containing a set of pairs for each source."
+                )
+            raw_per_src_pairs: list[Any] = [cross_arf_pairs]
+        else:
+            if len(cross_arf_pairs) != len(sources):
+                raise ValueError(
+                    "The list or array passed to 'cross_arf_pairs' must have the same length as the number of "
+                    f"sources that you are analysing ({len(sources)})."
+                )
+            raw_per_src_pairs = list(cross_arf_pairs)
+
+        parsed_pairs = []
+        for src_raw_pairs in raw_per_src_pairs:
+            if not isinstance(src_raw_pairs, (list, np.ndarray)) or len(src_raw_pairs) == 0:
+                raise ValueError(
+                    "Each source's entry in 'cross_arf_pairs' must be a non-empty 2D list or array of "
+                    "[src_ann_id, cross_ann_id] pairs."
+                )
+            src_dedup_pairs: list[tuple[int, int]] = []
+            seen_pairs: set[tuple[int, int]] = set()
+            for pair in src_raw_pairs:
+                if not isinstance(pair, (list, tuple, np.ndarray)) or len(pair) != 2:
+                    raise ValueError(
+                        "Every entry in 'cross_arf_pairs' must be a pair of two annulus IDs [src_ann_id, cross_ann_id]."
+                    )
+                s_id, c_id = pair[0], pair[1]
+                if (
+                    isinstance(s_id, bool)
+                    or isinstance(c_id, bool)
+                    or not isinstance(s_id, (int, np.integer))
+                    or not isinstance(c_id, (int, np.integer))
+                ):
+                    raise TypeError("Annulus IDs in 'cross_arf_pairs' must be integers.")
+                s_id_int, c_id_int = int(s_id), int(c_id)
+                if s_id_int == c_id_int:
+                    raise ValueError(
+                        "Pairs in 'cross_arf_pairs' cannot have identical source and cross annulus IDs "
+                        f"([{s_id_int}, {c_id_int}])."
+                    )
+                pair_tup = (s_id_int, c_id_int)
+                if pair_tup not in seen_pairs:
+                    seen_pairs.add(pair_tup)
+                    src_dedup_pairs.append(pair_tup)
+            parsed_pairs.append(src_dedup_pairs)
+    else:
+        # Validate and normalise max_sep into a per-source list when cross_arf_pairs is not provided
+        if max_sep is None:
+            parsed_max_sep = [None] * len(sources)
+        elif isinstance(max_sep, (int, np.integer)) and not isinstance(max_sep, bool):
+            if int(max_sep) < 1:
+                raise ValueError("If an integer is passed for 'max_sep', it must be greater than or equal to 1.")
+            parsed_max_sep = [int(max_sep)] * len(sources)
+        elif isinstance(max_sep, Quantity):
+            if max_sep.isscalar:
+                if max_sep.value <= 0:
+                    raise ValueError("A Quantity passed for 'max_sep' must be greater than zero.")
+                parsed_max_sep = [max_sep] * len(sources)
+            else:
+                if max_sep.ndim != 1 or len(max_sep) != len(sources):
+                    raise ValueError(
+                        "A non-scalar Quantity passed for 'max_sep' must be 1D and have the same length as the "
+                        f"number of sources being analysed ({len(sources)})."
+                    )
+                if np.any(max_sep.value <= 0):
+                    raise ValueError("All entries in 'max_sep' must be greater than zero.")
+                parsed_max_sep = [max_sep[i] for i in range(len(sources))]
+        elif isinstance(max_sep, (list, np.ndarray)):
+            if len(max_sep) != len(sources):
+                raise ValueError(
+                    "A list or array passed for 'max_sep' must have the same length as the number of sources "
+                    f"being analysed ({len(sources)})."
+                )
+            parsed_max_sep = []
+            for ms_elem in max_sep:
+                if ms_elem is None:
+                    parsed_max_sep.append(None)
+                elif isinstance(ms_elem, (int, np.integer)) and not isinstance(ms_elem, bool):
+                    if int(ms_elem) < 1:
+                        raise ValueError("Integer entries in 'max_sep' must be greater than or equal to 1.")
+                    parsed_max_sep.append(int(ms_elem))
+                elif isinstance(ms_elem, Quantity):
+                    if not ms_elem.isscalar:
+                        raise ValueError("Quantity entries in a 'max_sep' list must be scalar Quantities.")
+                    if ms_elem.value <= 0:
+                        raise ValueError("Quantity entries in 'max_sep' must be greater than zero.")
+                    parsed_max_sep.append(ms_elem)
+                else:
+                    raise TypeError("Elements of 'max_sep' must be scalar Quantities, integers >= 1, or None.")
+        else:
+            raise TypeError(
+                "The 'max_sep' argument must be a Quantity, an integer >= 1, a list/array of Quantities or "
+                "integers, or None."
+            )
 
     # We want set_id to be iterable as well, so we wrap it in a list if it wasn't already a list or array
     parsed_set_id: list[Any] | np.ndarray
@@ -1131,11 +1284,59 @@ def cross_arf(
                 "will not automatically generate annular spectra."
             ) from err
 
+        ann_ids = [int(a_id) for a_id in ann_spec.annulus_ids]
+        if parsed_pairs is not None:
+            valid_ann_id_set = set(ann_ids)
+            invalid_ids = sorted(
+                {ann_id for pair in parsed_pairs[src_ind] for ann_id in pair if ann_id not in valid_ann_id_set}
+            )
+            if len(invalid_ids) != 0:
+                raise ValueError(
+                    f"Annulus ID(s) {invalid_ids} in 'cross_arf_pairs' for {src.name} are not associated with "
+                    f"the AnnularSpectra (valid annulus IDs are {ann_ids})."
+                )
+            src_valid_pairs = parsed_pairs[src_ind]
+        else:
+            all_ann_pairs = list(permutations(ann_ids, 2))
+            cur_max_sep = parsed_max_sep[src_ind]
+            if cur_max_sep is None:
+                src_valid_pairs = all_ann_pairs
+            elif isinstance(cur_max_sep, int):
+                src_valid_pairs = [(a_i, a_j) for a_i, a_j in all_ann_pairs if abs(a_i - a_j) <= cur_max_sep]
+            else:
+                deg_max_sep = src.convert_radius(cur_max_sep, ann_spec.annulus_centres.unit)
+                if deg_max_sep > Quantity(300, "arcsec"):
+                    warn(
+                        f"The 'max_sep' value for {src.name} ({deg_max_sep.to('arcsec'):.1f}) exceeds 300 arcsec; "
+                        "empirical testing indicates XMM cross-ARF effective areas drop to zero by ~330 arcsec.",
+                        stacklevel=2,
+                    )
+                ann_centres = ann_spec.annulus_centres
+                src_valid_pairs = [
+                    (a_i, a_j) for a_i, a_j in all_ann_pairs if abs(ann_centres[a_i] - ann_centres[a_j]) <= deg_max_sep
+                ]
+
+            if cur_max_sep is not None:
+                if len(src_valid_pairs) == 0:
+                    raise ValueError(
+                        f"No annulus pairs in the AnnularSpectra for {src.name} are within the specified "
+                        f"'max_sep' ({cur_max_sep}), so no cross-ARFs would be generated."
+                    )
+                ann_with_neighbours = {a_i for a_i, _ in src_valid_pairs}
+                isolated_ann = [a_id for a_id in ann_ids if a_id not in ann_with_neighbours]
+                if len(isolated_ann) != 0:
+                    warn(
+                        f"Annulus ID(s) {isolated_ann} for {src.name} have no neighbouring annuli within the "
+                        f"specified 'max_sep' ({cur_max_sep}), so no cross-ARFs will be generated for them.",
+                        stacklevel=2,
+                    )
+
         oi_combos = [(o_id, inst) for o_id, insts in ann_spec.instruments.items() for inst in insts]
         for oi in oi_combos:
-            rel_sp_comp = [ann_spec.get_spectra(ann_id, oi[0], oi[1]) for ann_id in ann_spec.annulus_ids]
+            ann_spectra = {ann_id: ann_spec.get_spectra(ann_id, oi[0], oi[1]) for ann_id in ann_ids}
 
-            for sp_comb in permutations(rel_sp_comp, 2):
+            for src_ann_id, cross_ann_id in src_valid_pairs:
+                sp_comb = (ann_spectra[src_ann_id], ann_spectra[cross_ann_id])
                 obs_id = sp_comb[0].obs_id
                 inst = sp_comb[0].instrument
 
