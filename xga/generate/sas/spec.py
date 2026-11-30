@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 11/30/26, 4:15 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 11/30/26, 4:55 PM. Copyright (c) The Contributors.
 """
 The xga.generate.sas.spec module implements wrapper functions for SAS tools that generate spectroscopic data
 products (i.e. spectra, background spectra, RMFs, and ARFs). As these functions wrap SAS tools specifically, they
@@ -1091,9 +1091,9 @@ def cross_arf(
     if cross_arf_pairs is not None:
         if not is_default_max_sep:
             warn(
-                "Both a non-default 'max_sep' and 'cross_arf_pairs' were passed; 'max_sep' will be ignored in "
-                "favour of the explicitly specified 'cross_arf_pairs'.",
-                stacklevel=2,
+                f"Both a non-default 'max_sep' ({max_sep}) and 'cross_arf_pairs' were passed; 'max_sep' will be "
+                "ignored in favour of the explicitly specified 'cross_arf_pairs'.",
+                stacklevel=3,
             )
 
         if not isinstance(cross_arf_pairs, (list, np.ndarray)):
@@ -1309,7 +1309,7 @@ def cross_arf(
                     warn(
                         f"The 'max_sep' value for {src.name} ({deg_max_sep.to('arcsec'):.1f}) exceeds 300 arcsec; "
                         "empirical testing indicates XMM cross-ARF effective areas drop to zero by ~330 arcsec.",
-                        stacklevel=2,
+                        stacklevel=3,
                     )
                 ann_centres = ann_spec.annulus_centres
                 src_valid_pairs = [
@@ -1328,7 +1328,7 @@ def cross_arf(
                     warn(
                         f"Annulus ID(s) {isolated_ann} for {src.name} have no neighbouring annuli within the "
                         f"specified 'max_sep' ({cur_max_sep}), so no cross-ARFs will be generated for them.",
-                        stacklevel=2,
+                        stacklevel=3,
                     )
 
         oi_combos = [(o_id, inst) for o_id, insts in ann_spec.instruments.items() for inst in insts]
