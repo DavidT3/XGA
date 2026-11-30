@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 11/16/26, 9:26 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 11/30/26, 2:02 PM. Copyright (c) The Contributors.
 """This module defines specific (i.e. non-BaseProfile1D) XGA profile classes.
 
 Profile classes are used to store and interact with 1D radial profile information, with some classes
@@ -3012,7 +3012,7 @@ class HydrostaticMass(BaseProfile1D):
 
             # This sets up a range of radii within which to calculate masses, which in turn are used to find the
             #  closest value to the Delta*critical density we're looking for
-            rads = Quantity(np.arange(brackets.value[0], brackets.value[1], step_size.value), "kpc")
+            rads = Quantity(np.arange(brackets.value[0], brackets.value[1], step_size.value), brackets.unit)
             # The masses contained within the test radii, the transpose is just there because the array output
             #  by that function is weirdly ordered - there is an issue open that will remind to eventually change that
             rad_masses = self.mass(rads)[0].T
