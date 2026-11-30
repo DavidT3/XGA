@@ -339,6 +339,35 @@ class TestThermodynamicProfiles(unittest.TestCase):
                 deg_radii=rad_to_ang(desc_radii, z=self.z),
             )
 
+        # Profiles with fewer than 2 data points must raise ValueError on BaseProfile1D and thermodynamic profiles
+        single_rad = Quantity([100.0], "kpc")
+        single_err = Quantity([10.0], "kpc")
+        single_deg = rad_to_ang(single_rad, z=self.z)
+        with self.assertRaises(ValueError):
+            ProjectedGasTemperature1D(
+                single_rad,
+                Quantity([4.0], "keV"),
+                self.centre,
+                self.src_name,
+                self.obs_id,
+                self.inst,
+                radii_err=single_err,
+                deg_radii=single_deg,
+            )
+
+        temp_prof = self._make_temp_profile(self.r_fine, self.r_fine_err, self.deg_fine)
+        dens_prof = self._make_dens_profile(self.r_fine, self.r_fine_err, self.deg_fine)
+        for prof_cls in (HydrostaticMass, SpecificEntropy, ThermalPressure):
+            with self.assertRaises(ValueError):
+                prof_cls(
+                    temp_prof,
+                    dens_prof,
+                    radii=single_rad,
+                    radii_err=single_err,
+                    deg_radii=single_deg,
+                    num_samples=self.num_samples,
+                )
+
     def test_data_driven_equal_radii(self) -> None:
         """Test HydrostaticMass, SpecificEntropy, and ThermalPressure with identical input radial grids."""
         test_out_path = os.path.join(MISC_OUTPUT_TESTS, self.id())
@@ -550,9 +579,13 @@ class TestThermodynamicProfiles(unittest.TestCase):
         k_in, k_in_dist = se_data.entropy(r_inner)
         k_out, _ = se_data.entropy(r_outer)
         k_pair, _ = se_data.entropy(r_pair)
+        k_in_arr1, k_in_arr1_dist = se_data.entropy(Quantity([130.0], "kpc"))
         self.assertEqual(k_in.shape, (3,))
+        self.assertEqual(k_in_arr1.shape, (3,))
+        self.assertEqual(k_in_arr1_dist.shape, (self.num_samples,))
         self.assertEqual(k_pair.shape, (3, 2))
         self.assertFalse(np.isclose(k_in[0], k_out[0]))
+        self.assertTrue(np.allclose(k_in_arr1[0], k_in[0], rtol=2e-2))
         self.assertTrue(np.allclose(k_pair[0], Quantity([k_in[0], k_out[0]]), rtol=2e-2))
         # Scalar entropy call should be cached in _entropies
         _, k_in_dist_cached = se_data.entropy(r_inner)
@@ -561,22 +594,28 @@ class TestThermodynamicProfiles(unittest.TestCase):
         p_in, p_in_dist = tp_data.pressure(r_inner)
         p_out, _ = tp_data.pressure(r_outer)
         p_pair, _ = tp_data.pressure(r_pair)
+        p_in_arr1, p_in_arr1_dist = tp_data.pressure(Quantity([130.0], "kpc"))
         self.assertEqual(p_in.shape, (3,))
+        self.assertEqual(p_in_arr1.shape, (3,))
+        self.assertEqual(p_in_arr1_dist.shape, (self.num_samples,))
         self.assertEqual(p_pair.shape, (3, 2))
         self.assertFalse(np.isclose(p_in[0], p_out[0]))
+        self.assertTrue(np.allclose(p_in_arr1[0], p_in[0], rtol=2e-2))
         self.assertTrue(np.allclose(p_pair[0], Quantity([p_in[0], p_out[0]]), rtol=2e-2))
         # Scalar pressure call should be cached in _pressures
         _, p_in_dist_cached = tp_data.pressure(r_inner)
         self.assertTrue(np.array_equal(p_in_dist, p_in_dist_cached))
 
-        # Out-of-bounds radius (> 430 kpc) must raise ValueError for data-driven profiles
-        r_oob = Quantity(500.0, "kpc")
-        with self.assertRaises(ValueError):
-            hm_data.mass(r_oob)
-        with self.assertRaises(ValueError):
-            se_data.entropy(r_oob)
-        with self.assertRaises(ValueError):
-            tp_data.pressure(r_oob)
+        # Out-of-bounds radii (< 70 kpc inner bound or > 430 kpc outer bound) must raise ValueError for data-driven
+        r_oob_inner = Quantity(65.0, "kpc")
+        r_oob_outer = Quantity(500.0, "kpc")
+        for r_oob in (r_oob_inner, r_oob_outer):
+            with self.assertRaises(ValueError):
+                hm_data.mass(r_oob)
+            with self.assertRaises(ValueError):
+                se_data.entropy(r_oob)
+            with self.assertRaises(ValueError):
+                tp_data.pressure(r_oob)
 
         # Model-driven profiles should emit a UserWarning (not raise ValueError) when extrapolating beyond bounds
         for prof_cls, eval_method in (
@@ -594,12 +633,18 @@ class TestThermodynamicProfiles(unittest.TestCase):
                 deg_radii=self.deg_fine,
                 num_samples=self.num_samples,
             )
-            with self.assertWarns(UserWarning):
-                res, _ = getattr(mod_prof, eval_method)(r_oob)
-            self.assertTrue(res[0].value > 0)
+            # 1-element 1D array on model-driven profiles must also squeeze to (3,) and (num_samples,)
+            res_arr1, dist_arr1 = getattr(mod_prof, eval_method)(Quantity([130.0], "kpc"))
+            self.assertEqual(res_arr1.shape, (3,))
+            self.assertEqual(dist_arr1.shape, (self.num_samples,))
+
+            for r_oob in (r_oob_inner, r_oob_outer):
+                with self.assertWarns(UserWarning):
+                    res, _ = getattr(mod_prof, eval_method)(r_oob)
+                self.assertTrue(res[0].value > 0)
 
             # In mixed mode (temperature_model set, density_model=None), exceeding the data-driven density profile's
-            #  outer boundary must raise ValueError rather than warning
+            #  inner or outer boundary must raise ValueError rather than warning
             mixed_prof = prof_cls(
                 temp_prof,
                 dens_prof,
@@ -611,12 +656,30 @@ class TestThermodynamicProfiles(unittest.TestCase):
                 deg_radii=self.deg_fine,
                 num_samples=self.num_samples,
             )
-            with self.assertRaises(ValueError):
-                getattr(mixed_prof, eval_method)(r_oob)
+            for r_oob in (r_oob_inner, r_oob_outer):
+                with self.assertRaises(ValueError):
+                    getattr(mixed_prof, eval_method)(r_oob)
             if isinstance(mixed_prof, HydrostaticMass):
                 # Single-radius evaluation on a non-interpolated mixed-mode HydrostaticMass must raise ValueError
                 with self.assertRaises(ValueError):
                     mixed_prof.mass(r_inner)
+
+        # Verify allow_unphysical=False raises ValueError on negative ThermalPressure while allow_unphysical=True works
+        neg_temp = ProjectedGasTemperature1D(
+            self.r_fine,
+            -temp_prof.values,
+            self.centre,
+            self.src_name,
+            self.obs_id,
+            self.inst,
+            radii_err=self.r_fine_err,
+            values_err=temp_prof.values_err,
+            deg_radii=self.deg_fine,
+        )
+        with self.assertRaises(ValueError):
+            ThermalPressure(neg_temp, dens_prof, allow_unphysical=False, num_samples=self.num_samples)
+        tp_unphys = ThermalPressure(neg_temp, dens_prof, allow_unphysical=True, num_samples=self.num_samples)
+        self.assertTrue(np.all(tp_unphys.values < 0))
 
     def test_data_driven_custom_radii(self) -> None:
         """Test custom (radii, radii_err, deg_radii) and incomplete-subset guards in pure data-driven mode."""

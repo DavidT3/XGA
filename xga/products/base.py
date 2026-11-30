@@ -1321,6 +1321,8 @@ class BaseProfile1D:
                 f"as values. The shape of radii_err is {r_err_shape} where radii is {radii.shape}, and the shape "
                 f"of values_err is {v_err_shape} where values is {values.shape}"
             )
+        elif len(radii) < 2:
+            raise ValueError("A profile must have at least two data points.")
 
         # I'm actually going to enforce that the central coordinates passed when declaring a profile must
         #  be RA and Dec, I need the storage keys to be predictable to make everything neater
