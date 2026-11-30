@@ -1321,6 +1321,9 @@ class BaseProfile1D:
                 f"as values. The shape of radii_err is {r_err_shape} where radii is {radii.shape}, and the shape "
                 f"of values_err is {v_err_shape} where values is {values.shape}"
             )
+        # Making sure there are at least two data points, as a 1D profile cannot be defined with a single radius
+        elif len(radii) < 2:
+            raise ValueError("A profile must have at least two data points.")
 
         # I'm actually going to enforce that the central coordinates passed when declaring a profile must
         #  be RA and Dec, I need the storage keys to be predictable to make everything neater
@@ -1377,6 +1380,13 @@ class BaseProfile1D:
             raise ValueError(
                 "The values_err quantity has negative values, which does not make sense for an uncertainty."
             )
+
+        # We also check that the radii (and deg_radii, if present) are in strictly ascending order, as profile
+        #  annulus boundary construction and radius range checks assume radii are ordered from innermost to outermost.
+        if (np.diff(radii) <= 0).any():
+            raise ValueError("The radii quantity must be in strictly ascending order.")
+        if deg_radii is not None and (np.diff(deg_radii) <= 0).any():
+            raise ValueError("The deg_radii quantity must be in strictly ascending order.")
 
         # Storing the key values in attributes
         self._radii = radii

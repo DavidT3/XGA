@@ -2081,16 +2081,15 @@ class HydrostaticMass(BaseProfile1D):
                 "Radii at which to calculate hydrostatic mass (the 'radii', 'radii_err', and "
                 "'deg_radii' arguments) must be passed if 'temperature_model' or 'density_model' is set."
             )
-        else:
+        elif radii is None and radii_err is None and deg_radii is None:
             if len(temperature_profile) > len(density_profile):
-                # We restrict the radii to being within the bounds of the other profile if we are not interpolating
-                if not interp_data:
-                    within_bnds = np.where(
-                        (temperature_profile.radii >= density_profile.annulus_bounds.min())
-                        & (temperature_profile.radii <= density_profile.annulus_bounds.max())
-                    )[0]
-                else:
-                    within_bnds = np.arange(0, len(temperature_profile.radii))
+                # Even if interp_data is True, we restrict the automatically extracted radii to the annulus bounds
+                #  of the coarser profile so that we do not attempt to evaluate or interpolate outside the radial
+                #  coverage of either input profile (which rad_check also enforces)
+                within_bnds = np.where(
+                    (temperature_profile.radii >= density_profile.annulus_bounds.min())
+                    & (temperature_profile.radii <= density_profile.annulus_bounds.max())
+                )[0]
 
                 if len(within_bnds) != len(temperature_profile.radii):
                     warn(
@@ -2103,14 +2102,13 @@ class HydrostaticMass(BaseProfile1D):
                 radii_err = temperature_profile.radii_err[within_bnds]
                 deg_radii = temperature_profile.deg_radii[within_bnds]
             else:
-                # We restrict the radii to being within the bounds of the other profile if we are not interpolating
-                if not interp_data:
-                    within_bnds = np.where(
-                        (density_profile.radii >= temperature_profile.annulus_bounds.min())
-                        & (density_profile.radii <= temperature_profile.annulus_bounds.max())
-                    )[0]
-                else:
-                    within_bnds = np.arange(0, len(density_profile.radii))
+                # Even if interp_data is True, we restrict the automatically extracted radii to the annulus bounds
+                #  of the coarser profile so that we do not attempt to evaluate or interpolate outside the radial
+                #  coverage of either input profile (which rad_check also enforces)
+                within_bnds = np.where(
+                    (density_profile.radii >= temperature_profile.annulus_bounds.min())
+                    & (density_profile.radii <= temperature_profile.annulus_bounds.max())
+                )[0]
 
                 if len(within_bnds) != len(density_profile.radii):
                     warn(
@@ -2123,6 +2121,8 @@ class HydrostaticMass(BaseProfile1D):
                 radii = density_profile.radii[within_bnds]
                 radii_err = density_profile.radii_err[within_bnds]
                 deg_radii = density_profile.deg_radii[within_bnds]
+        elif radii is None or radii_err is None or deg_radii is None:
+            raise ValueError("If custom radii are passed, 'radii', 'radii_err', and 'deg_radii' must all be provided.")
 
         # Set the attribute which lets the hydrostatic mass calculation method know whether to interpolate any
         #  data points or not, if smooth fitted models are not going to be used
@@ -2159,13 +2159,15 @@ class HydrostaticMass(BaseProfile1D):
         else:
             radii = radii.to("kpc")
             radii_err = radii_err.to("kpc")
-        # This will be overwritten by the super() init call, but it allows rad_check to work
+        # Even though BaseProfile1D.__init__ also checks that len(radii) >= 2, super().__init__() is called at the
+        #  end of this __init__ after self.mass(radii) has been evaluated and indexed into as a 2D array (mass[0, :]).
+        #  Because self.mass() squeezes 1-element 1D radius arrays to 1D, we must validate len(radii) >= 2 up front.
+        if radii.ndim != 1 or len(radii) < 2:
+            raise ValueError("A profile must have at least two data points.")
+        # super().__init__() cannot be called until after self.mass() has evaluated the profile values, but both
+        #  self.rad_check() and self.mass() rely on self.radii / self.radii_unit, so we set self._radii early here
+        #  (it will later be overwritten with the identical value by super().__init__()).
         self._radii = radii
-
-        # We won't REQUIRE that the profiles have data point generated at the same radii, as we're gonna
-        #  measure entropy from the models, but I do need to check that the passed radii are within the radii of the
-        #  and warn the user if they aren't
-        self.rad_check(radii)
 
         if isinstance(num_steps, int):
             temp_steps = num_steps
@@ -2269,6 +2271,12 @@ class HydrostaticMass(BaseProfile1D):
         self._temp_model = temperature_model
         self._dens_model = density_model
 
+        # Order of operations note: self.rad_check() MUST be called after self._temp_prof, self._dens_prof,
+        #  self._radii, self._temp_model, and self._dens_model have all been set, because rad_check inspects
+        #  self._temp_model to decide whether radii outside the input profiles' annulus_bounds should raise a
+        #  ValueError (when data-driven) or emit a warning (when extrapolating a fitted model).
+        self.rad_check(radii)
+
         # We set an attribute with the 'num_samples' parameter - it has been passed into the model fits already, but
         #  we also use that value for the number of data realizations if the user has opted for a data point derived
         #  hydrostatic mass profile rather than model derived.
@@ -2277,6 +2285,9 @@ class HydrostaticMass(BaseProfile1D):
         # A simple flag that controls whether the 'mass()' method will raise an exception if an unphysical mass is
         #  calculated, or if it will let it go through without an exception
         self._allow_unphysical = allow_unphysical
+
+        # Setting up a dictionary to store mass results in.
+        self._masses: dict[str, Quantity] = {}
 
         mass, mass_dist = self.mass(radii, conf_level=68)
         mass_vals = mass[0, :]
@@ -2316,9 +2327,6 @@ class HydrostaticMass(BaseProfile1D):
         # This is what the y-axis is labelled as during plotting
         self._y_axis_name = r"M$_{\rm{hydro}}$"
 
-        # Setting up a dictionary to store mass results in.
-        self._masses: dict[str, Quantity] = {}
-
     def mass(
         self, radius: Quantity, conf_level: float = 68.2, radius_err: Quantity | None = None
     ) -> Quantity | Quantity:
@@ -2351,10 +2359,15 @@ class HydrostaticMass(BaseProfile1D):
         #  included (other than using the smooth temperature and density models), and we will have to stop
         #  the profile making mass predictions (in this method) for single (user input most likely) radius
         #  values for one of the modes.
-        # If we're using data points, and interpolation is TURNED OFF, then we can't in good conscience try
-        #  to predict a mass for a generic radius that most likely will not match any of the data points we have. In
-        #  that case we'll encourage them to fit a model and use that to predict the mass
-        if (radius.isscalar or len(radius) == 1) and self._temp_model is None and not self._interp_data:
+        # If either the temperature or density component is data-driven (i.e. not backed by a smooth model) and
+        #  interpolation is turned off, we cannot evaluate radial derivatives at a single arbitrary radius because
+        #  np.gradient requires a multi-point radial grid.
+        is_scalar = radius.isscalar
+        if (
+            (is_scalar or len(radius) == 1)
+            and (self._temp_model is None or self._dens_model is None)
+            and not self._interp_data
+        ):
             raise ValueError(
                 "Cannot measure a mass distribution for a custom radius when the hydrostatic mass "
                 "profile is set to use non-interpolated temperature and density data points - instead "
@@ -2362,7 +2375,7 @@ class HydrostaticMass(BaseProfile1D):
             )
         # These will be useful further down, to help properly setup the if-elif-else statements that decide how
         #  exactly the temp/dens profile data are treated
-        elif radius.isscalar or len(radius) == 1:
+        elif is_scalar or len(radius) == 1:
             one_rad = True
         else:
             one_rad = False
@@ -2502,17 +2515,17 @@ class HydrostaticMass(BaseProfile1D):
             dens = self.density_model.get_realisations(calc_rad)
             dens_der = self.density_model.derivative(calc_rad, dx, True)
 
-        # In this rare case the radii for the temperature and density profiles are identical, and so we just get
-        #  some realizations
+        # Use the data directly when the requested radii match the profile's sampling and radius uncertainties
+        #  do not need to be sampled across interpolated data.
         elif (
             not already_run
             and not one_rad
             and not sample_data_radii
-            and (len(self.density_profile) == len(self.temperature_profile))
-            and (self.density_profile.radii == self.temperature_profile.radii).all()
+            and len(radius) == len(self.density_profile)
+            and (radius == self.density_profile.radii).all()
         ):
             dens = self.density_profile.generate_data_realisations(self._num_samples).T
-            dens_der = np.gradient(dens, self.radii, axis=0)
+            dens_der = np.gradient(dens, radius, axis=0)
 
         elif not already_run and self._interp_data:
             # This uses the density profile y-axis values (and their uncertainties) to draw N realizations of the
@@ -2523,17 +2536,20 @@ class HydrostaticMass(BaseProfile1D):
                 self.density_profile, np.gradient(dens_data_real, self.density_profile.radii, axis=1)
             )
 
-        # This particular combination means that we are doing a data-point based profile, but without interpolation,
-        #  and that the density profile has more bins than the temperature (going to be true in most cases). So we
-        #  just read out the density data points (and make N realizations of them) with no funny business required
-        elif not already_run and not self._interp_data and len(self.density_profile) == len(self.radii):
-            dens = self.density_profile.generate_data_realisations(self._num_samples).T
-            dens_der = np.gradient(dens, self.radii, axis=0)
-
-        else:
+        elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the density profile
             d_bnds = np.vstack([self.density_profile.annulus_bounds[0:-1], self.density_profile.annulus_bounds[1:]]).T
 
-            d_inds = np.where((self.radii[..., None] >= d_bnds[:, 0]) & (self.radii[..., None] < d_bnds[:, 1]))[1]
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
+            d_match = (radius[..., None] >= d_bnds[:, 0]) & (radius[..., None] < d_bnds[:, 1])
+            d_match[..., -1] |= radius == d_bnds[-1, 1]
+            d_inds = np.where(d_match)[-1]
+            if len(d_inds) != radius.size:
+                raise ValueError(
+                    "Some requested radii are outside the density profile's annular bounds; without a fitted model or "
+                    "interpolation enabled, each requested radius must fall within a measured density annulus."
+                )
 
             dens_data_real = self.density_profile.generate_data_realisations(self._num_samples)
             dens = dens_data_real[:, d_inds].T
@@ -2554,7 +2570,7 @@ class HydrostaticMass(BaseProfile1D):
         if not already_run and self.temperature_model is not None:
             if not self.temperature_model.success:
                 raise XGAFitError(
-                    "The temperature model fit was not successful, as such we cannot calculate entropy "
+                    "The temperature model fit was not successful, as such we cannot calculate hydrostatic mass "
                     "using a smooth temperature model."
                 )
             # Getting a bunch of realizations (with the number set by the 'num_samples' argument that was passed on
@@ -2562,16 +2578,17 @@ class HydrostaticMass(BaseProfile1D):
             temp = self.temperature_model.get_realisations(calc_rad)
             temp_der = self.temperature_model.derivative(calc_rad, dx, True)
 
-        # In this rare case temperature and density profiles are identical, and so we just get some realizations
+        # Use the data directly when the requested radii match the profile's sampling and radius uncertainties
+        #  do not need to be sampled across interpolated data.
         elif (
             not already_run
             and not one_rad
             and not sample_data_radii
-            and (len(self.density_profile) == len(self.temperature_profile))
-            and (self.density_profile.radii == self.temperature_profile.radii).all()
+            and len(radius) == len(self.temperature_profile)
+            and (radius == self.temperature_profile.radii).all()
         ):
             temp = self.temperature_profile.generate_data_realisations(self._num_samples).T
-            temp_der = np.gradient(temp, self.radii, axis=0)
+            temp_der = np.gradient(temp, radius, axis=0)
 
         elif not already_run and self._interp_data:
             # This uses the temperature profile y-axis values (and their uncertainties) to draw N realizations of the
@@ -2582,21 +2599,27 @@ class HydrostaticMass(BaseProfile1D):
                 self.temperature_profile, np.gradient(temp_data_real, self.temperature_profile.radii, axis=1)
             )
 
-        # This particular combination means that we are doing a data-point based profile, but without interpolation,
-        #  and that the temperature profile has more bins than the density (not going to happen often)
-        elif not already_run and not self._interp_data and len(self.temperature_profile) == len(self.radii):
-            temp = self.temperature_profile.generate_data_realisations(self._num_samples).T
-            temp_der = np.gradient(temp, self.radii, axis=0)
         # And here, the final option, we're doing a data-point based profile without interpolation, and we need
-        #  to make sure that the density values (here N_denspoints > N_temppoints) each have a corresponding
-        #  temperature value - in practise this means that each density will be paired with the temperature
-        #  realizations whose radial coverage they fall within.
-        else:
+        #  to make sure that the requested radii each have a corresponding temperature value - in practise this
+        #  means that each radius will be paired with the temperature realizations whose radial coverage it falls
+        #  within.
+        elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the temperature profile
             t_bnds = np.vstack(
                 [self.temperature_profile.annulus_bounds[0:-1], self.temperature_profile.annulus_bounds[1:]]
             ).T
 
-            t_inds = np.where((self.radii[..., None] >= t_bnds[:, 0]) & (self.radii[..., None] < t_bnds[:, 1]))[1]
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
+            t_match = (radius[..., None] >= t_bnds[:, 0]) & (radius[..., None] < t_bnds[:, 1])
+            t_match[..., -1] |= radius == t_bnds[-1, 1]
+            t_inds = np.where(t_match)[-1]
+            if len(t_inds) != radius.size:
+                raise ValueError(
+                    "Some requested radii are outside the temperature profile's annular bounds; without a fitted "
+                    "model or interpolation enabled, each requested radius must fall within a measured temperature "
+                    "annulus."
+                )
 
             temp_data_real = self.temperature_profile.generate_data_realisations(self._num_samples)
             temp = temp_data_real[:, t_inds].T
@@ -2630,8 +2653,9 @@ class HydrostaticMass(BaseProfile1D):
             # Just converts the mass/masses to the unit we normally use for them
             mass_dist = mass_dist.to("Msun").T
 
-            # Storing the result if it is for a single radius
-            if radius.isscalar:
+            # Storing the result if a scalar radius was passed in (using 'is_scalar' captured before 'radius' was
+            #  reshaped to a 1-element 1D array when 'one_rad' is True, matching the 'stor_key' creation above).
+            if is_scalar:
                 self._masses[stor_key] = mass_dist
 
         # Whether we just calculated the hydrostatic mass, or we fetched it from storage at the beginning of this
@@ -3308,25 +3332,31 @@ class HydrostaticMass(BaseProfile1D):
                 f"the profile ({self.radii_unit.to_string()})."
             )
 
-        if (self._temp_prof.annulus_bounds is not None and (rad > self._temp_prof.annulus_bounds[-1]).any()) or (
-            self._dens_prof.annulus_bounds is not None and (rad > self._dens_prof.annulus_bounds[-1]).any()
-        ):
-            # If we're using smooth fitted models for temperature and density then this is allowable, but still
-            #  frowned upon - however if we're in a data-driven mode then no way are we going to let anyone
-            #  extrapolate. If they want that then they can fit a model to the mass profile and extrapolate that.
-            if self._temp_model is None:
-                raise ValueError(
-                    "Some radii are outside the radius range covered by the temperature or density "
-                    "profiles, and it is not possible to extrapolate when using a data-point driven "
-                    "mass profile; please fit a mass model and extrapolate that, or set up a mass profile "
-                    "that uses temperature and density model fits."
-                )
-            else:
-                warn(
-                    "Some radii are outside the radius range covered by the temperature or density profiles, as such "
-                    "you will be extrapolating based on the model fits.",
-                    stacklevel=2,
-                )
+        # Check each input profile's inner and outer annulus boundaries independently against whether that specific
+        #  profile is backed by a fitted smooth model. In data-driven or mixed modes, exceeding the radial coverage of
+        #  a profile that has no model fit is an error (as data points cannot be extrapolated), whereas exceeding
+        #  the radial coverage of a profile that *is* backed by a model is permitted with a warning.
+        temp_exceeded = (
+            self._temp_prof.annulus_bounds is not None
+            and ((rad < self._temp_prof.annulus_bounds[0]) | (rad > self._temp_prof.annulus_bounds[-1])).any()
+        )
+        dens_exceeded = (
+            self._dens_prof.annulus_bounds is not None
+            and ((rad < self._dens_prof.annulus_bounds[0]) | (rad > self._dens_prof.annulus_bounds[-1])).any()
+        )
+        if (temp_exceeded and self._temp_model is None) or (dens_exceeded and self._dens_model is None):
+            raise ValueError(
+                "Some radii are outside the radius range covered by the temperature or density "
+                "profiles, and it is not possible to extrapolate when using a data-point driven "
+                "mass profile; please fit a mass model and extrapolate that, or set up a mass profile "
+                "that uses temperature and density model fits."
+            )
+        elif temp_exceeded or dens_exceeded:
+            warn(
+                "Some radii are outside the radius range covered by the temperature or density profiles, as such "
+                "you will be extrapolating based on the model fits.",
+                stacklevel=2,
+            )
 
 
 class SpecificEntropy(BaseProfile1D):
@@ -3522,16 +3552,15 @@ class SpecificEntropy(BaseProfile1D):
                 "Radii at which to calculate entropy (the 'radii', 'radii_err', and 'deg_radii' "
                 "arguments) must be passed if 'temperature_model' or 'density_model' is set."
             )
-        else:
+        elif radii is None and radii_err is None and deg_radii is None:
             if len(temperature_profile) > len(density_profile):
-                # We restrict the radii to being within the bounds of the other profile if we are not interpolating
-                if not interp_data:
-                    within_bnds = np.where(
-                        (temperature_profile.radii >= density_profile.annulus_bounds.min())
-                        & (temperature_profile.radii <= density_profile.annulus_bounds.max())
-                    )[0]
-                else:
-                    within_bnds = np.arange(0, len(temperature_profile.radii))
+                # Even if interp_data is True, we restrict the automatically extracted radii to the annulus bounds
+                #  of the coarser profile so that we do not attempt to evaluate or interpolate outside the radial
+                #  coverage of either input profile (which rad_check also enforces)
+                within_bnds = np.where(
+                    (temperature_profile.radii >= density_profile.annulus_bounds.min())
+                    & (temperature_profile.radii <= density_profile.annulus_bounds.max())
+                )[0]
 
                 if len(within_bnds) != len(temperature_profile.radii):
                     warn(
@@ -3544,14 +3573,13 @@ class SpecificEntropy(BaseProfile1D):
                 radii_err = temperature_profile.radii_err[within_bnds]
                 deg_radii = temperature_profile.deg_radii[within_bnds]
             else:
-                # We restrict the radii to being within the bounds of the other profile if we are not interpolating
-                if not interp_data:
-                    within_bnds = np.where(
-                        (density_profile.radii >= temperature_profile.annulus_bounds.min())
-                        & (density_profile.radii <= temperature_profile.annulus_bounds.max())
-                    )[0]
-                else:
-                    within_bnds = np.arange(0, len(density_profile.radii))
+                # Even if interp_data is True, we restrict the automatically extracted radii to the annulus bounds
+                #  of the coarser profile so that we do not attempt to evaluate or interpolate outside the radial
+                #  coverage of either input profile (which rad_check also enforces)
+                within_bnds = np.where(
+                    (density_profile.radii >= temperature_profile.annulus_bounds.min())
+                    & (density_profile.radii <= temperature_profile.annulus_bounds.max())
+                )[0]
 
                 if len(within_bnds) != len(density_profile.radii):
                     warn(
@@ -3564,6 +3592,8 @@ class SpecificEntropy(BaseProfile1D):
                 radii = density_profile.radii[within_bnds]
                 radii_err = density_profile.radii_err[within_bnds]
                 deg_radii = density_profile.deg_radii[within_bnds]
+        elif radii is None or radii_err is None or deg_radii is None:
+            raise ValueError("If custom radii are passed, 'radii', 'radii_err', and 'deg_radii' must all be provided.")
 
         # Set the attribute which lets the entropy calculation method know whether to interpolate any data points
         #  or not, if smooth fitted models are not going to be used
@@ -3600,13 +3630,16 @@ class SpecificEntropy(BaseProfile1D):
         else:
             radii = radii.to("kpc")
             radii_err = radii_err.to("kpc")
-        # This will be overwritten by the super() init call, but it allows rad_check to work
+        # Even though BaseProfile1D.__init__ also checks that len(radii) >= 2, super().__init__() is called at the
+        #  end of this __init__ after self.entropy(radii) has been evaluated and indexed into as a 2D array
+        #  (ent[0, :]). Because self.entropy() squeezes 1-element 1D radius arrays to 1D, we must validate
+        #  len(radii) >= 2 up front.
+        if radii.ndim != 1 or len(radii) < 2:
+            raise ValueError("A profile must have at least two data points.")
+        # super().__init__() cannot be called until after self.entropy() has evaluated the profile values, but both
+        #  self.rad_check() and self.entropy() rely on self.radii / self.radii_unit, so we set self._radii early here
+        #  (it will later be overwritten with the identical value by super().__init__()).
         self._radii = radii
-
-        # We won't REQUIRE that the profiles have data point generated at the same radii, as we're gonna
-        #  measure entropy from the models, but I do need to check that the passed radii are within the radii of the
-        #  and warn the user if they aren't
-        self.rad_check(radii)
 
         if isinstance(num_steps, int):
             temp_steps = num_steps
@@ -3707,14 +3740,23 @@ class SpecificEntropy(BaseProfile1D):
         self._temp_model = temperature_model
         self._dens_model = density_model
 
+        # Order of operations note: self.rad_check() MUST be called after self._temp_prof, self._dens_prof,
+        #  self._radii, self._temp_model, and self._dens_model have all been set, because rad_check inspects
+        #  self._temp_model to decide whether radii outside the input profiles' annulus_bounds should raise a
+        #  ValueError (when data-driven) or emit a warning (when extrapolating a fitted model).
+        self.rad_check(radii)
+
         # We set an attribute with the 'num_samples' parameter - it has been passed into the model fits already but
         #  we also use that value for the number of data realisations if the user has opted for a data point derived
         #  entropy profile rather than model derived.
         self._num_samples = num_samples
 
-        # A simple flag that controls whether the 'mass()' method will raise an exception if an unphysical mass is
+        # A simple flag that controls whether the 'entropy()' method will raise an exception if an unphysical entropy is
         #  calculated, or if it will let it go through without an exception
         self._allow_unphysical = allow_unphysical
+
+        # Setting up a dictionary to store entropy results in.
+        self._entropies: dict[Quantity, Quantity] = {}
 
         ent, ent_dist = self.entropy(radii, conf_level=68)
         ent_vals = ent[0, :]
@@ -3754,9 +3796,6 @@ class SpecificEntropy(BaseProfile1D):
         # This is what the y-axis is labelled as during plotting
         self._y_axis_name = r"K$_{\rm{X}}$"
 
-        # Setting up a dictionary to store entropy results in.
-        self._entropies: dict[Quantity, Quantity] = {}
-
     def entropy(self, radius: Quantity, conf_level: float = 68.2) -> tuple[Quantity, Quantity]:
         """
         A method which will measure a specific entropy and specific entropy uncertainty within the given
@@ -3777,13 +3816,23 @@ class SpecificEntropy(BaseProfile1D):
         self.rad_check(radius)
         radius = radius.to(self.radii_unit)
 
+        is_scalar = radius.isscalar
+        one_rad = is_scalar or len(radius) == 1
+
         # If a particular radius already has a result in the profiles storage structure then we'll just grab that
         #  rather than redoing a calculation unnecessarily.
-        if radius.isscalar and radius in self._entropies:
+        if is_scalar and radius in self._entropies and self._entropies[radius].ndim == 1:
             already_run = True
             ent_dist = self._entropies[radius]
         else:
             already_run = False
+
+        if one_rad:
+            calc_rad = radius.reshape(
+                1,
+            )
+        else:
+            calc_rad = radius
 
         # Here, if we haven't already identified a previously calculated entropy for the radius, we start to
         #  prepare the data we need (i.e. temperature and density). This is complicated slightly by the different
@@ -3798,14 +3847,14 @@ class SpecificEntropy(BaseProfile1D):
                 )
             # Getting a bunch of realisations (with the number set by the 'num_samples' argument that was passed on
             #  the definition of this source of the model.
-            dens = self.density_model.get_realisations(radius)
+            dens = self.density_model.get_realisations(calc_rad)
 
-        # In this rare case (inspired by how ACCEPT packaged their profiles, see issue #1176) the radii for the
-        #  temperature and density profiles are identical, and so we just get some realisations
+        # Use the data directly when the requested radii match the profile's sampling.
         elif (
             not already_run
-            and (len(self.density_profile) == len(self.temperature_profile))
-            and (self.density_profile.radii == self.temperature_profile.radii).all()
+            and not one_rad
+            and len(calc_rad) == len(self.density_profile)
+            and (calc_rad == self.density_profile.radii).all()
         ):
             dens = self.density_profile.generate_data_realisations(self._num_samples).T
 
@@ -3828,18 +3877,23 @@ class SpecificEntropy(BaseProfile1D):
             )
             # Restore the interpolated density profile realisations to an astropy quantity array
             dens = Quantity(
-                dens_interp(self.radii.to(self.density_profile.radii_unit)).T, self.density_profile.values_unit
+                dens_interp(calc_rad.to(self.density_profile.radii_unit)).T, self.density_profile.values_unit
             )
 
-        # This particular combination means that we are doing a data-point based profile, but without interpolation,
-        #  and that the density profile has more bins than the temperature (going to be true in most cases). So we
-        #  just read out the density data points (and make N realisations of them) with no funny business required
-        elif not already_run and not self._interp_data and len(self.density_profile) == len(self.radii):
-            dens = self.density_profile.generate_data_realisations(self._num_samples).T
-        else:
+        elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the density profile
             d_bnds = np.vstack([self.density_profile.annulus_bounds[0:-1], self.density_profile.annulus_bounds[1:]]).T
 
-            d_inds = np.where((self.radii[..., None] >= d_bnds[:, 0]) & (self.radii[..., None] < d_bnds[:, 1]))[1]
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
+            d_match = (calc_rad[..., None] >= d_bnds[:, 0]) & (calc_rad[..., None] < d_bnds[:, 1])
+            d_match[..., -1] |= calc_rad == d_bnds[-1, 1]
+            d_inds = np.where(d_match)[-1]
+            if len(d_inds) != calc_rad.size:
+                raise ValueError(
+                    "Some requested radii are outside the density profile's annular bounds; without a fitted model or "
+                    "interpolation enabled, each requested radius must fall within a measured density annulus."
+                )
 
             dens_data_real = self.density_profile.generate_data_realisations(self._num_samples)
             dens = dens_data_real[:, d_inds].T
@@ -3859,14 +3913,14 @@ class SpecificEntropy(BaseProfile1D):
                 )
             # Getting a bunch of realisations (with the number set by the 'num_samples' argument that was passed on
             #  the definition of this source of the model.
-            temp = self.temperature_model.get_realisations(radius)
+            temp = self.temperature_model.get_realisations(calc_rad)
 
-        # In this rare case (inspired by how ACCEPT packaged their profiles, see issue #1176) the radii for the
-        #  temperature and density profiles are identical, and so we just get some realisations
+        # Use the data directly when the requested radii match the profile's sampling.
         elif (
             not already_run
-            and (len(self.density_profile) == len(self.temperature_profile))
-            and (self.density_profile.radii == self.temperature_profile.radii).all()
+            and not one_rad
+            and len(calc_rad) == len(self.temperature_profile)
+            and (calc_rad == self.temperature_profile.radii).all()
         ):
             temp = self.temperature_profile.generate_data_realisations(self._num_samples).T
 
@@ -3884,23 +3938,26 @@ class SpecificEntropy(BaseProfile1D):
             )
 
             temp = Quantity(
-                temp_interp(self.radii.to(self.temperature_profile.radii_unit)).T, self.temperature_profile.values_unit
+                temp_interp(calc_rad.to(self.temperature_profile.radii_unit)).T, self.temperature_profile.values_unit
             )
 
-        # This particular combination means that we are doing a data-point based profile, but without interpolation,
-        #  and that the temperature profile has more bins than the density (not going to happen often)
-        elif not already_run and not self._interp_data and len(self.temperature_profile) == len(self.radii):
-            temp = self.temperature_profile.generate_data_realisations(self._num_samples).T
-        # And here, the final option, we're doing a data-point based profile without interpolation, and we need
-        #  to make sure that the density values (here N_denspoints > N_temppoints) each have a corresponding
-        #  temperature value - in practise this means that each density will be paired with the temperature
-        #  realisations whose radial coverage they fall within.
-        else:
+        elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the temperature profile
             t_bnds = np.vstack(
                 [self.temperature_profile.annulus_bounds[0:-1], self.temperature_profile.annulus_bounds[1:]]
             ).T
 
-            t_inds = np.where((self.radii[..., None] >= t_bnds[:, 0]) & (self.radii[..., None] < t_bnds[:, 1]))[1]
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
+            t_match = (calc_rad[..., None] >= t_bnds[:, 0]) & (calc_rad[..., None] < t_bnds[:, 1])
+            t_match[..., -1] |= calc_rad == t_bnds[-1, 1]
+            t_inds = np.where(t_match)[-1]
+            if len(t_inds) != calc_rad.size:
+                raise ValueError(
+                    "Some requested radii are outside the temperature profile's annular bounds; without a fitted "
+                    "model or interpolation enabled, each requested radius must fall within a measured temperature "
+                    "annulus."
+                )
 
             temp_data_real = self.temperature_profile.generate_data_realisations(self._num_samples)
             temp = temp_data_real[:, t_inds].T
@@ -3911,9 +3968,12 @@ class SpecificEntropy(BaseProfile1D):
 
         # And now we do the actual entropy calculation
         if not already_run:
-            ent_dist = (temp / dens ** (2 / 3)).T
-            # Storing the result if it is for a single radius
-            if radius.isscalar:
+            ent_dist = temp / dens ** (2 / 3)
+            if one_rad:
+                ent_dist = ent_dist[0]
+            ent_dist = ent_dist.T
+            # Storing the result if it is for a single scalar radius
+            if is_scalar:
                 self._entropies[radius] = ent_dist
 
         # Whether we just calculated the entropy, or we fetched it from storage at the beginning of this method
@@ -4047,25 +4107,31 @@ class SpecificEntropy(BaseProfile1D):
                 f"the profile ({self.radii_unit.to_string()})."
             )
 
-        if (self._temp_prof.annulus_bounds is not None and (rad > self._temp_prof.annulus_bounds[-1]).any()) or (
-            self._dens_prof.annulus_bounds is not None and (rad > self._dens_prof.annulus_bounds[-1]).any()
-        ):
-            # If we're using smooth fitted models for temperature and density then this is allowable, but still
-            #  frowned upon - however if we're in a data-driven mode then no way are we going to let anyone
-            #  extrapolate. If they want that then they can fit a model to the mass profile and extrapolate that.
-            if self._temp_model is None:
-                raise ValueError(
-                    "Some radii are outside the radius range covered by the temperature or density "
-                    "profiles, and it is not possible to extrapolate when using a data-point driven "
-                    "entropy profile; please fit an entropy model and extrapolate that, or set up an "
-                    "entropy profile that uses temperature and density model fits."
-                )
-            else:
-                warn(
-                    "Some radii are outside the radius range covered by the temperature or density profiles, as such "
-                    "you will be extrapolating based on the model fits.",
-                    stacklevel=2,
-                )
+        # Check each input profile's inner and outer annulus boundaries independently against whether that specific
+        #  profile is backed by a fitted smooth model. In data-driven or mixed modes, exceeding the radial coverage of
+        #  a profile that has no model fit is an error (as data points cannot be extrapolated), whereas exceeding
+        #  the radial coverage of a profile that *is* backed by a model is permitted with a warning.
+        temp_exceeded = (
+            self._temp_prof.annulus_bounds is not None
+            and ((rad < self._temp_prof.annulus_bounds[0]) | (rad > self._temp_prof.annulus_bounds[-1])).any()
+        )
+        dens_exceeded = (
+            self._dens_prof.annulus_bounds is not None
+            and ((rad < self._dens_prof.annulus_bounds[0]) | (rad > self._dens_prof.annulus_bounds[-1])).any()
+        )
+        if (temp_exceeded and self._temp_model is None) or (dens_exceeded and self._dens_model is None):
+            raise ValueError(
+                "Some radii are outside the radius range covered by the temperature or density "
+                "profiles, and it is not possible to extrapolate when using a data-point driven "
+                "entropy profile; please fit an entropy model and extrapolate that, or set up an "
+                "entropy profile that uses temperature and density model fits."
+            )
+        elif temp_exceeded or dens_exceeded:
+            warn(
+                "Some radii are outside the radius range covered by the temperature or density profiles, as such "
+                "you will be extrapolating based on the model fits.",
+                stacklevel=2,
+            )
 
 
 class ThermalPressure(BaseProfile1D):
@@ -4262,16 +4328,15 @@ class ThermalPressure(BaseProfile1D):
                 "Radii at which to calculate thermal pressure (the 'radii', 'radii_err', and 'deg_radii' "
                 "arguments) must be passed if 'temperature_model' or 'density_model' is set."
             )
-        else:
+        elif radii is None and radii_err is None and deg_radii is None:
             if len(temperature_profile) > len(density_profile):
-                # We restrict the radii to being within the bounds of the other profile if we are not interpolating
-                if not interp_data:
-                    within_bnds = np.where(
-                        (temperature_profile.radii >= density_profile.annulus_bounds.min())
-                        & (temperature_profile.radii <= density_profile.annulus_bounds.max())
-                    )[0]
-                else:
-                    within_bnds = np.arange(0, len(temperature_profile.radii))
+                # Even if interp_data is True, we restrict the automatically extracted radii to the annulus bounds
+                #  of the coarser profile so that we do not attempt to evaluate or interpolate outside the radial
+                #  coverage of either input profile (which rad_check also enforces)
+                within_bnds = np.where(
+                    (temperature_profile.radii >= density_profile.annulus_bounds.min())
+                    & (temperature_profile.radii <= density_profile.annulus_bounds.max())
+                )[0]
 
                 if len(within_bnds) != len(temperature_profile.radii):
                     warn(
@@ -4284,14 +4349,13 @@ class ThermalPressure(BaseProfile1D):
                 radii_err = temperature_profile.radii_err[within_bnds]
                 deg_radii = temperature_profile.deg_radii[within_bnds]
             else:
-                # We restrict the radii to being within the bounds of the other profile if we are not interpolating
-                if not interp_data:
-                    within_bnds = np.where(
-                        (density_profile.radii >= temperature_profile.annulus_bounds.min())
-                        & (density_profile.radii <= temperature_profile.annulus_bounds.max())
-                    )[0]
-                else:
-                    within_bnds = np.arange(0, len(density_profile.radii))
+                # Even if interp_data is True, we restrict the automatically extracted radii to the annulus bounds
+                #  of the coarser profile so that we do not attempt to evaluate or interpolate outside the radial
+                #  coverage of either input profile (which rad_check also enforces)
+                within_bnds = np.where(
+                    (density_profile.radii >= temperature_profile.annulus_bounds.min())
+                    & (density_profile.radii <= temperature_profile.annulus_bounds.max())
+                )[0]
 
                 if len(within_bnds) != len(density_profile.radii):
                     warn(
@@ -4304,6 +4368,8 @@ class ThermalPressure(BaseProfile1D):
                 radii = density_profile.radii[within_bnds]
                 radii_err = density_profile.radii_err[within_bnds]
                 deg_radii = density_profile.deg_radii[within_bnds]
+        elif radii is None or radii_err is None or deg_radii is None:
+            raise ValueError("If custom radii are passed, 'radii', 'radii_err', and 'deg_radii' must all be provided.")
 
         # Set the attribute which lets the thermal pressure calculation method know whether to interpolate any
         #  data points or not, if smooth-fitted models are not going to be used
@@ -4340,13 +4406,16 @@ class ThermalPressure(BaseProfile1D):
         else:
             radii = radii.to("kpc")
             radii_err = radii_err.to("kpc")
-        # This will be overwritten by the super() init call, but it allows rad_check to work
+        # Even though BaseProfile1D.__init__ also checks that len(radii) >= 2, super().__init__() is called at the
+        #  end of this __init__ after self.pressure(radii) has been evaluated and indexed into as a 2D array
+        #  (press[0, :]). Because self.pressure() squeezes 1-element 1D radius arrays to 1D, we must validate
+        #  len(radii) >= 2 up front.
+        if radii.ndim != 1 or len(radii) < 2:
+            raise ValueError("A profile must have at least two data points.")
+        # super().__init__() cannot be called until after self.pressure() has evaluated the profile values, but both
+        #  self.rad_check() and self.pressure() rely on self.radii / self.radii_unit, so we set self._radii early here
+        #  (it will later be overwritten with the identical value by super().__init__()).
         self._radii = radii
-
-        # We won't REQUIRE that the profiles have data point generated at the same radii, as we're gonna
-        #  measure thermal pressure from the models, but I do need to check that the passed radii are within the
-        #  radii of the and warn the user if they aren't
-        self.rad_check(radii)
 
         if isinstance(num_steps, int):
             temp_steps = num_steps
@@ -4449,14 +4518,23 @@ class ThermalPressure(BaseProfile1D):
         self._temp_model = temperature_model
         self._dens_model = density_model
 
+        # Order of operations note: self.rad_check() MUST be called after self._temp_prof, self._dens_prof,
+        #  self._radii, self._temp_model, and self._dens_model have all been set, because rad_check inspects
+        #  self._temp_model to decide whether radii outside the input profiles' annulus_bounds should raise a
+        #  ValueError (when data-driven) or emit a warning (when extrapolating a fitted model).
+        self.rad_check(radii)
+
         # We set an attribute with the 'num_samples' parameter - it has been passed into the model fits already, but
         #  we also use that value for the number of data realizations if the user has opted for a data point derived
         #  thermal pressure profile rather than model derived.
         self._num_samples = num_samples
 
-        # A simple flag that controls whether the 'mass()' method will raise an exception if an unphysical mass is
-        #  calculated, or if it will let it go through without an exception
+        # A simple flag that controls whether the 'pressure()' method will raise an exception if an unphysical pressure
+        #  is calculated, or if it will let it go through without an exception
         self._allow_unphysical = allow_unphysical
+
+        # Setting up a dictionary to store pressure results in.
+        self._pressures: dict[Quantity, Quantity] = {}
 
         press, press_dist = self.pressure(radii, conf_level=68)
         press_vals = press[0, :]
@@ -4495,9 +4573,6 @@ class ThermalPressure(BaseProfile1D):
         # This is what the y-axis is labelled as during plotting
         self._y_axis_name = r"P$_{\rm{X}}$"
 
-        # Setting up a dictionary to store pressure results in.
-        self._pressures: dict[Quantity, Quantity] = {}
-
     def pressure(self, radius: Quantity, conf_level: float = 68.2) -> tuple[Quantity, Quantity]:
         """
         A method that measures thermal pressure and thermal pressure uncertainties within the given
@@ -4515,17 +4590,27 @@ class ThermalPressure(BaseProfile1D):
         upper = 50 + (conf_level / 2)
         lower = 50 - (conf_level / 2)
 
-        # Prints a warning if the radius at which to calculate the entropy is outside the range of the data
+        # Prints a warning if the radius at which to calculate the pressure is outside the range of the data
         self.rad_check(radius)
         radius = radius.to(self.radii_unit)
 
+        is_scalar = radius.isscalar
+        one_rad = is_scalar or len(radius) == 1
+
         # If a particular radius already has a result in the profiles storage structure then we'll just grab that
         #  rather than redoing a calculation unnecessarily.
-        if radius.isscalar and radius in self._pressures:
+        if is_scalar and radius in self._pressures and self._pressures[radius].ndim == 1:
             already_run = True
             press_dist = self._pressures[radius]
         else:
             already_run = False
+
+        if one_rad:
+            calc_rad = radius.reshape(
+                1,
+            )
+        else:
+            calc_rad = radius
 
         # Here, if we haven't already identified a previously calculated pressure for the radius, we start to
         #  prepare the data we need (i.e. temperature and density). This is complicated slightly by the different
@@ -4535,19 +4620,19 @@ class ThermalPressure(BaseProfile1D):
             # If the density model fit didn't work then we give up and throw an error
             if not self.density_model.success:
                 raise XGAFitError(
-                    "The density model fit was not successful, as such we cannot calculate entropy "
+                    "The density model fit was not successful, as such we cannot calculate thermal pressure "
                     "using a smooth density model."
                 )
             # Getting a bunch of realizations (with the number set by the 'num_samples' argument that was passed on
             #  the definition of this source of the model.
-            dens = self.density_model.get_realisations(radius)
+            dens = self.density_model.get_realisations(calc_rad)
 
-        # In this rare case the radii for the temperature and density profiles are identical, and so we just
-        #  get some realisations.
+        # Use the data directly when the requested radii match the profile's sampling.
         elif (
             not already_run
-            and (len(self.density_profile) == len(self.temperature_profile))
-            and (self.density_profile.radii == self.temperature_profile.radii).all()
+            and not one_rad
+            and len(calc_rad) == len(self.density_profile)
+            and (calc_rad == self.density_profile.radii).all()
         ):
             dens = self.density_profile.generate_data_realisations(self._num_samples).T
 
@@ -4570,18 +4655,23 @@ class ThermalPressure(BaseProfile1D):
             )
             # Restore the interpolated density profile realizations to an astropy quantity array
             dens = Quantity(
-                dens_interp(self.radii.to(self.density_profile.radii_unit)).T, self.density_profile.values_unit
+                dens_interp(calc_rad.to(self.density_profile.radii_unit)).T, self.density_profile.values_unit
             )
 
-        # This particular combination means that we are doing a data-point based profile, but without interpolation,
-        #  and that the density profile has more bins than the temperature (going to be true in most cases). So we
-        #  just read out the density data points (and make N realizations of them) with no funny business required
-        elif not already_run and not self._interp_data and len(self.density_profile) == len(self.radii):
-            dens = self.density_profile.generate_data_realisations(self._num_samples).T
-        else:
+        elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the density profile
             d_bnds = np.vstack([self.density_profile.annulus_bounds[0:-1], self.density_profile.annulus_bounds[1:]]).T
 
-            d_inds = np.where((self.radii[..., None] >= d_bnds[:, 0]) & (self.radii[..., None] < d_bnds[:, 1]))[1]
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
+            d_match = (calc_rad[..., None] >= d_bnds[:, 0]) & (calc_rad[..., None] < d_bnds[:, 1])
+            d_match[..., -1] |= calc_rad == d_bnds[-1, 1]
+            d_inds = np.where(d_match)[-1]
+            if len(d_inds) != calc_rad.size:
+                raise ValueError(
+                    "Some requested radii are outside the density profile's annular bounds; without a fitted model or "
+                    "interpolation enabled, each requested radius must fall within a measured density annulus."
+                )
 
             dens_data_real = self.density_profile.generate_data_realisations(self._num_samples)
             dens = dens_data_real[:, d_inds].T
@@ -4591,24 +4681,24 @@ class ThermalPressure(BaseProfile1D):
             dens = dens / (MEAN_MOL_WEIGHT * m_p)
 
         # We now essentially repeat the process we just did with the density profiles, constructing the temperature
-        #  values that we are going to use in our entropy measurements; from models, data points, or interpolating
+        #  values that we are going to use in our pressure measurements; from models, data points, or interpolating
         #  from data points
         if not already_run and self.temperature_model is not None:
             if not self.temperature_model.success:
                 raise XGAFitError(
-                    "The temperature model fit was not successful, as such we cannot calculate entropy "
+                    "The temperature model fit was not successful, as such we cannot calculate thermal pressure "
                     "using a smooth temperature model."
                 )
             # Getting a bunch of realisations (with the number set by the 'num_samples' argument that was passed on
             #  the definition of this source of the model.
-            temp = self.temperature_model.get_realisations(radius)
+            temp = self.temperature_model.get_realisations(calc_rad)
 
-        # In this rare case the radii for the temperature and density profiles are identical, and so we
-        #  just get some realizations
+        # Use the data directly when the requested radii match the profile's sampling.
         elif (
             not already_run
-            and (len(self.density_profile) == len(self.temperature_profile))
-            and (self.density_profile.radii == self.temperature_profile.radii).all()
+            and not one_rad
+            and len(calc_rad) == len(self.temperature_profile)
+            and (calc_rad == self.temperature_profile.radii).all()
         ):
             temp = self.temperature_profile.generate_data_realisations(self._num_samples).T
 
@@ -4625,23 +4715,26 @@ class ThermalPressure(BaseProfile1D):
                 bounds_error=False,
             )
             temp = Quantity(
-                temp_interp(self.radii.to(self.temperature_profile.radii_unit)).T, self.temperature_profile.values_unit
+                temp_interp(calc_rad.to(self.temperature_profile.radii_unit)).T, self.temperature_profile.values_unit
             )
 
-        # This particular combination means that we are doing a data-point based profile, but without interpolation,
-        #  and that the temperature profile has more bins than the density (not going to happen often)
-        elif not already_run and not self._interp_data and len(self.temperature_profile) == len(self.radii):
-            temp = self.temperature_profile.generate_data_realisations(self._num_samples).T
-        # And here, the final option, we're doing a data-point based profile without interpolation, and we need
-        #  to make sure that the density values (here N_denspoints > N_temppoints) each have a corresponding
-        #  temperature value - in practise this means that each density will be paired with the temperature
-        #  realizations whose radial coverage they fall within.
-        else:
+        elif not already_run:
+            # Construct a 2D array of [inner_radius, outer_radius] pairs for each annular bin of the temperature profile
             t_bnds = np.vstack(
                 [self.temperature_profile.annulus_bounds[0:-1], self.temperature_profile.annulus_bounds[1:]]
             ).T
 
-            t_inds = np.where((self.radii[..., None] >= t_bnds[:, 0]) & (self.radii[..., None] < t_bnds[:, 1]))[1]
+            # Match each requested radius to the annular bin it falls within, using half-open intervals [r_in, r_out)
+            #  and explicitly including the outermost boundary on the final bin so the outer edge is matched
+            t_match = (calc_rad[..., None] >= t_bnds[:, 0]) & (calc_rad[..., None] < t_bnds[:, 1])
+            t_match[..., -1] |= calc_rad == t_bnds[-1, 1]
+            t_inds = np.where(t_match)[-1]
+            if len(t_inds) != calc_rad.size:
+                raise ValueError(
+                    "Some requested radii are outside the temperature profile's annular bounds; without a fitted "
+                    "model or interpolation enabled, each requested radius must fall within a measured temperature "
+                    "annulus."
+                )
 
             temp_data_real = self.temperature_profile.generate_data_realisations(self._num_samples)
             temp = temp_data_real[:, t_inds].T
@@ -4652,12 +4745,15 @@ class ThermalPressure(BaseProfile1D):
 
         # And now we do the actual pressure calculation
         if not already_run:
-            press_dist = (temp * dens).T
-            # Storing the result if it is for a single radius
-            if radius.isscalar:
+            press_dist = temp * dens
+            if one_rad:
+                press_dist = press_dist[0]
+            press_dist = press_dist.T
+            # Storing the result if it is for a single scalar radius
+            if is_scalar:
                 self._pressures[radius] = press_dist
 
-        # Whether we just calculated the entropy, or we fetched it from storage at the beginning of this method
+        # Whether we just calculated the pressure, or we fetched it from storage at the beginning of this method
         #  call, we use the distribution to calculate median and confidence limit values
         press_med = np.nanpercentile(press_dist, 50, axis=0)
         press_lower = press_med - np.nanpercentile(press_dist, lower, axis=0)
@@ -4666,8 +4762,8 @@ class ThermalPressure(BaseProfile1D):
         # Set up the result to return as an astropy quantity.
         press_res = Quantity(np.array([press_med.value, press_lower.value, press_upper.value]), press_dist.unit)
 
-        # if not self._allow_unphysical and np.any(press_res[0] < 0):
-        #     raise ValueError("A thermal pressure of less than zero has been measured, which is not physical.")
+        if not self._allow_unphysical and np.any(press_res[0] < 0):
+            raise ValueError("A thermal pressure of less than zero has been measured, which is not physical.")
 
         return press_res, press_dist
 
@@ -4786,25 +4882,31 @@ class ThermalPressure(BaseProfile1D):
                 f"the profile ({self.radii_unit.to_string()})."
             )
 
-        if (self._temp_prof.annulus_bounds is not None and (rad > self._temp_prof.annulus_bounds[-1]).any()) or (
-            self._dens_prof.annulus_bounds is not None and (rad > self._dens_prof.annulus_bounds[-1]).any()
-        ):
-            # If we're using smooth fitted models for temperature and density then this is allowable, but still
-            #  frowned upon - however if we're in a data-driven mode then no way are we going to let anyone
-            #  extrapolate. If they want that then they can fit a model to the mass profile and extrapolate that.
-            if self._temp_model is None:
-                raise ValueError(
-                    "Some radii are outside the radius range covered by the temperature or density "
-                    "profiles, and it is not possible to extrapolate when using a data-point driven "
-                    "pressure profile; please fit an pressure model and extrapolate that, or set up an "
-                    "pressure profile that uses temperature and density model fits."
-                )
-            else:
-                warn(
-                    "Some radii are outside the radius range covered by the temperature or density profiles, as such "
-                    "you will be extrapolating based on the model fits.",
-                    stacklevel=2,
-                )
+        # Check each input profile's inner and outer annulus boundaries independently against whether that specific
+        #  profile is backed by a fitted smooth model. In data-driven or mixed modes, exceeding the radial coverage of
+        #  a profile that has no model fit is an error (as data points cannot be extrapolated), whereas exceeding
+        #  the radial coverage of a profile that *is* backed by a model is permitted with a warning.
+        temp_exceeded = (
+            self._temp_prof.annulus_bounds is not None
+            and ((rad < self._temp_prof.annulus_bounds[0]) | (rad > self._temp_prof.annulus_bounds[-1])).any()
+        )
+        dens_exceeded = (
+            self._dens_prof.annulus_bounds is not None
+            and ((rad < self._dens_prof.annulus_bounds[0]) | (rad > self._dens_prof.annulus_bounds[-1])).any()
+        )
+        if (temp_exceeded and self._temp_model is None) or (dens_exceeded and self._dens_model is None):
+            raise ValueError(
+                "Some radii are outside the radius range covered by the temperature or density "
+                "profiles, and it is not possible to extrapolate when using a data-point driven "
+                "pressure profile; please fit an pressure model and extrapolate that, or set up an "
+                "pressure profile that uses temperature and density model fits."
+            )
+        elif temp_exceeded or dens_exceeded:
+            warn(
+                "Some radii are outside the radius range covered by the temperature or density profiles, as such "
+                "you will be extrapolating based on the model fits.",
+                stacklevel=2,
+            )
 
 
 class Generic1D(BaseProfile1D):
