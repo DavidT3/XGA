@@ -67,6 +67,9 @@ for {{set i 1}} {{$i < $num_ann}} {{incr i}} {{
 #  store the paths somewhere! This variable is going to be a three-layer deep list I think. Top level will be lists
 #  for each annulus, then the next level down will be lists of cross-arf paths for each annular spectrum
 set ann_cross_arf_paths {cap}
+# This is a two-layer deep list containing the contributing annulus IDs corresponding to the cross-ARFs for each
+#  source annulus
+set ann_cross_arf_ids {ca_ids}
 # For simplicity I will also add a list of RMF paths for each of the annular spectra (this will be of the same
 #  structure as ann_spec_paths), so that I have easy access to the matching response for each cross-arf. Each cross-arf
 #  is loaded in with the response of the 'source' annulus
@@ -512,10 +515,10 @@ for {{set ai 0}} {{$ai < $num_ann}} {{incr ai}} {{
         data $data_counter:$data_counter $sp
 
         set ca [lindex $cur_ann_crossarf_set $pi]
-        puts $ca
+        set num_cur_ca [llength $ca]
         set ca_rmf [lindex $cur_ann_crossarf_rmf_paths $pi]
 
-        for {{set cai 0}} {{$cai < [expr $num_ann-1]}} {{incr cai}} {{
+        for {{set cai 0}} {{$cai < $num_cur_ca}} {{incr cai}} {{
             set rel_ca [lindex $ca $cai]
 
             resp $source_counter:$data_counter $ca_rmf
@@ -624,19 +627,18 @@ for {{set ai 0}} {{$ai < $num_ann}} {{incr ai}} {{
 
 set src_id 2
 for {{set ai_src 0}} {{$ai_src < $num_ann}} {{incr ai_src}} {{
+    set cur_crs_ids [lindex $ann_cross_arf_ids $ai_src]
 
     # Contributions of other annuli to annulus $ai_src
     for {{set si 0}} {{$si < $num_spec_per_ann}} {{incr si}} {{
-        for {{set ai_crs 0}} {{$ai_crs < $num_ann}} {{incr ai_crs}} {{
-            if {{$ai_crs != $ai_src}} {{
-                set cur_cross_mod_name crs_ann${{ai_crs}}_to_ann${{ai_src}}_src${{src_id}}
-                model $src_id:$cur_cross_mod_name $model_name
-                /*
-                for {{set pi 1}} {{$pi <= $num_uniq_par}} {{incr pi}} {{
-                    newpar $cur_cross_mod_name:$pi = p[expr ($ai_crs*$ann_par_incr)+$pi+($num_uniq_par*$si)]
-                }}
-                incr src_id
+        foreach ai_crs $cur_crs_ids {{
+            set cur_cross_mod_name crs_ann${{ai_crs}}_to_ann${{ai_src}}_src${{src_id}}
+            model $src_id:$cur_cross_mod_name $model_name
+            /*
+            for {{set pi 1}} {{$pi <= $num_uniq_par}} {{incr pi}} {{
+                newpar $cur_cross_mod_name:$pi = p[expr ($ai_crs*$ann_par_incr)+$pi+($num_uniq_par*$si)]
             }}
+            incr src_id
         }}
     }}
 }}
