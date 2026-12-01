@@ -4,6 +4,7 @@
 
 from warnings import warn
 
+import numpy as np
 from astropy.units import Quantity
 from tqdm import tqdm
 
@@ -39,6 +40,11 @@ def entropy_inv_abel_dens_onion_temp(
     abund_table: str = "angr",
     temp_lo_en: Quantity = Quantity(0.3, "keV"),
     temp_hi_en: Quantity = Quantity(7.9, "keV"),
+    use_cross_arf: bool = False,
+    first_fit_start_pars: bool = True,
+    detmap_bin: int = 200,
+    max_sep: Quantity | int | list[Quantity | int | None] | np.ndarray | None = Quantity(60, "arcsec"),
+    cross_arf_pairs: list | np.ndarray | None = None,
     group_spec: bool = True,
     spec_min_counts: int = 5,
     spec_min_sn: int | float | None = None,
@@ -117,6 +123,22 @@ def entropy_inv_abel_dens_onion_temp(
         calculations.
     :param Quantity temp_lo_en: The lower energy limit for the XSPEC fits to annular spectra.
     :param Quantity temp_hi_en: The upper energy limit for the XSPEC fits to annular spectra.
+    :param bool use_cross_arf: Should the annular spectrum fit be run using cross-arfs to attempt to account for
+        cross-contamination of different annuli.
+    :param bool first_fit_start_pars: Should a 'standard' fit (without cross-arfs) be run first in order to get
+        first fit starting values for the model parameters. Default is True - if any of the starting annular fits fail
+        then the default starting values will be used for those annuli.
+    :param int detmap_bin: The spatial binning applied to event lists to create the detector maps used in the
+        calculations of cross-arf effective areas. The default is 200, smaller values will increase the resolution
+        but will cause dramatically slower calculations.
+    :param Quantity/int/List[Union[Quantity, int, None]]/np.ndarray max_sep: The maximum separation between annuli
+        for which a cross-ARF will be generated. Can be passed as an astropy Quantity (angular or physical distance
+        between annulus midpoints), an integer (difference in annulus indices, e.g. 1 for adjacent annuli only), or
+        None (all off-diagonal pairs). For samples, a list/array with one entry per source may be passed. Default is
+        Quantity(60, 'arcsec').
+    :param list/np.ndarray cross_arf_pairs: Explicit pairs of annulus indices for which cross-ARFs should be
+        generated. For a single source, an (N, 2) array/list of [source_ann_id, cross_ann_id] pairs (or a list of
+        such arrays/lists, one per source for a sample). Overrides max_sep if supplied. Default is None.
     :param bool group_spec: A boolean flag that sets whether generated spectra are grouped or not.
     :param int spec_min_counts: If generating a grouped spectrum, this is the minimum number of counts per channel.
         To disable minimum counts set this parameter to None.
@@ -174,6 +196,11 @@ def entropy_inv_abel_dens_onion_temp(
         abund_table,
         temp_lo_en,
         temp_hi_en,
+        use_cross_arf,
+        first_fit_start_pars,
+        detmap_bin,
+        max_sep,
+        cross_arf_pairs,
         group_spec,
         spec_min_counts,
         spec_min_sn,
