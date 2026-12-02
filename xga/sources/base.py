@@ -8262,7 +8262,7 @@ class BaseSource:
 
         # We attempt to load in matching XGA products if that was the behaviour set by load_products on init
         if self._load_products:
-            self._existing_xga_products(self._load_fits, True, True)
+            self._existing_xga_products(self._load_fits, self._load_spectra, self._load_profiles)
 
     def obs_check(self, reg_type: str, threshold_fraction: float = 0.5) -> dict:
         """
