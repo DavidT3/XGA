@@ -3606,19 +3606,22 @@ class BaseSource:
             were multiple matching products).
         :rtype: Union[BaseProfile1D, List[BaseProfile1D]]
         """
-        # Combined products are those where the obs_id equals 'combined', and we want to make sure that they
-        #  have the combined_ prefix on their product type key
-        if obs_id == "combined" and not search_key.startswith("combined_"):
-            search_key = "combined_" + search_key
-            # warn("A request for a combined ObsID profile was made without the 'combined_' prefix in the "
-            #      "product type; this has been corrected, but please contact the developers.", stacklevel=2)
-
         # Just making sure it ends with profile before we pass to get_products
         if not search_key.endswith("_profile"):
             search_key += "_profile"
 
+        # Combined products are those where the obs_id equals 'combined', and we want to make sure that they
+        #  have the combined_ prefix on their product type key
+        if obs_id == "combined" and not search_key.startswith("combined_"):
+            search_key = "combined_" + search_key
+            warn(
+                "A request for a combined ObsID profile was made without the 'combined_' prefix in the "
+                "product type; this has been corrected, but please contact the developers.",
+                stacklevel=2,
+            )
+
         # Show a warning if a strange profile type has been passed.
-        if prof_type := search_key.replace("combined_", "") not in ALLOWED_PRODUCTS:
+        if (prof_type := search_key.replace("combined_", "")) not in ALLOWED_PRODUCTS:
             prof_allowed = list(set([ptype for ptype in ALLOWED_PRODUCTS if "profile" in ptype]))
             warn(f"{prof_type} is not a recognized profile type; those are {prof_allowed}.", stacklevel=2)
 
@@ -5665,8 +5668,11 @@ class BaseSource:
             were multiple matching products).
         :rtype: Union[BaseProfile1D, List[BaseProfile1D]]
         """
-        # Combined profiles are those where EITHER obs_id OR inst (or both) equals 'combined'
-        if obs_id == "combined" or inst == "combined":
+        if profile_type.startswith("combined_"):
+            profile_type = profile_type.replace("combined_", "")
+
+        # Combined profiles in the storage dictionary have the 'combined_' prefix when obs_id equals 'combined'
+        if obs_id == "combined":
             search_key = "combined_" + profile_type + "_profile"
         else:
             search_key = profile_type + "_profile"
@@ -5705,7 +5711,7 @@ class BaseSource:
     def get_combined_profiles(
         self,
         profile_type: str,
-        inst: str | None = None,
+        inst: str | None = "combined",
         central_coord: Quantity | None = None,
         radii: Quantity | None = None,
         annuli_bound_radii: Quantity | None = None,
@@ -5720,9 +5726,9 @@ class BaseSource:
         This is equivalent to calling get_profiles() with obs_id='combined' and/or inst='combined'.
 
         :param str profile_type: The string profile type of the profile(s) you wish to retrieve.
-        :param str inst: Optionally, a specific instrument to search for. The default is None, which means all
-            combined profiles matching the other criteria will be returned. Pass 'combined' to retrieve
-            multi-instrument combined profiles.
+        :param str inst: Optionally, a specific instrument to search for. The default is 'combined', which retrieves
+            multi-instrument combined profiles; pass None to fetch all combined-obs, 'real' inst profiles, or pass
+            a specific instrument name for single-instrument combined-obs profiles.
         :param Quantity central_coord: The central coordinate of the profile you wish to retrieve, the default
             is None which means the method will use the default coordinate of this source.
         :param Quantity radii: The central radii of the profile points, it is not likely that this option will be

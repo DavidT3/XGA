@@ -543,23 +543,15 @@ class ExtendedSource(BaseSource):
         else:
             raise ValueError("Outer radius may only be a string or an astropy quantity")
 
-        # If the user explicitly requests a combined profile (via obs_id='combined' or inst='combined') or leaves both
-        #  obs_id and inst as None (which defaults to searching for a combined-observation, combined-instrument
-        #  profile), delegate to get_combined_profiles; otherwise look up single-observation profiles via get_profiles
-        if obs_id == "combined" or inst == "combined" or (obs_id is None and inst is None):
-            interim_prods = self.get_combined_profiles(
-                "brightness",
-                inst="combined" if (obs_id is None and inst is None) else inst,
-                central_coord=central_coord,
-                radii=radii,
-                lo_en=lo_en,
-                hi_en=hi_en,
-                telescope=telescope,
-            )
-        else:
-            interim_prods = self.get_profiles(
-                "brightness", obs_id, inst, central_coord, radii=radii, lo_en=lo_en, hi_en=hi_en, telescope=telescope
-            )
+        # If both obs_id and inst are left as None, default to searching for a combined-observation,
+        #  combined-instrument profile; otherwise pass the user's obs_id and inst through to get_profiles
+        if obs_id is None and inst is None:
+            obs_id = "combined"
+            inst = "combined"
+
+        interim_prods = self.get_profiles(
+            "brightness", obs_id, inst, central_coord, radii=radii, lo_en=lo_en, hi_en=hi_en, telescope=telescope
+        )
 
         # The methods I used to get this far will already have gotten upset if there are no matches, so I don't need
         #  to check they exist, but I do need to check if I have a list or a single object
