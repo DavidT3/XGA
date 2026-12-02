@@ -4341,7 +4341,7 @@ class BaseSource:
                 elif p_type == "combined_image":
                     exs = [
                         prod
-                        for prod in self.get_products("combined_expmap", just_obj=False, telescope=tel)
+                        for prod in self.get_products("combined_expmap", obs_id, inst, just_obj=False, telescope=tel)
                         if en_key in prod
                     ]
                     if len(exs) == 1:
@@ -4353,7 +4353,7 @@ class BaseSource:
                 elif p_type == "combined_expmap":
                     ims = [
                         prod
-                        for prod in self.get_products("combined_image", just_obj=False, telescope=tel)
+                        for prod in self.get_products("combined_image", obs_id, inst, just_obj=False, telescope=tel)
                         if en_key in prod[-2]
                     ]
                     if len(ims) != 0:
@@ -4896,8 +4896,9 @@ class BaseSource:
         """
         # All of this is just to make the static type checker happy - otherwise we would just return the
         #  return from _get_phot_prod
+        search_key = "combined_image" if obs_id == "combined" else "image"
         init_matches = self._get_phot_prod(
-            "image", obs_id, inst, lo_en, hi_en, psf_corr, psf_model, psf_bins, psf_algo, psf_iter, telescope
+            search_key, obs_id, inst, lo_en, hi_en, psf_corr, psf_model, psf_bins, psf_algo, psf_iter, telescope
         )
         init_matches = [init_matches] if not isinstance(init_matches, list) else init_matches
 
@@ -4962,7 +4963,8 @@ class BaseSource:
         """
         # All of this is just to make the static type checker happy - otherwise we would just return the
         #  return from _get_phot_prod
-        init_matches = self._get_phot_prod("expmap", obs_id, inst, lo_en, hi_en, False, telescope=telescope)
+        search_key = "combined_expmap" if obs_id == "combined" else "expmap"
+        init_matches = self._get_phot_prod(search_key, obs_id, inst, lo_en, hi_en, False, telescope=telescope)
         init_matches = [init_matches] if not isinstance(init_matches, list) else init_matches
 
         filt_init_matches = [p for p in init_matches if type(p) is ExpMap]
@@ -5064,8 +5066,9 @@ class BaseSource:
         """
         # All of this is just to make the static type checker happy - otherwise we would just return the
         #  return from _get_phot_prod
+        search_key = "combined_ratemap" if obs_id == "combined" else "ratemap"
         init_matches = self._get_phot_prod(
-            "ratemap", obs_id, inst, lo_en, hi_en, psf_corr, psf_model, psf_bins, psf_algo, psf_iter, telescope
+            search_key, obs_id, inst, lo_en, hi_en, psf_corr, psf_model, psf_bins, psf_algo, psf_iter, telescope
         )
         init_matches = [init_matches] if not isinstance(init_matches, list) else init_matches
 
