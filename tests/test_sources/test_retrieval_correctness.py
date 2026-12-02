@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/1/26, 5:14 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/2/26, 10:27 AM. Copyright (c) The Contributors.
 
 """Tests for product retrieval correctness across telescopes, observation counts, and combination modes."""
 
@@ -33,40 +33,13 @@ from xga.products.profile import (
 from xga.products.spec import AnnularSpectra, Spectrum
 from xga.sources import GalaxyCluster
 
-from .. import SRC_INFO, get_test_source
+from .. import get_test_source
 from ..utils import require_ciao, require_esass, require_sas
 
+# Substring used to detect whether BaseSource._get_phot_prod or BaseSource._get_prof_prod emitted
+#  a UserWarning about a missing 'combined_' prefix on an internal search key
 _COMBINED_WARN_SUBSTR = "A request for a combined ObsID product"
 _P = TypeVar("_P", bound=BaseProfile1D)
-
-
-def _make_fresh_cluster(
-    telescope: str | list[str] | None = None,
-    multi_tile_erass: bool = True,
-) -> GalaxyCluster:
-    """
-    Create an uncached GalaxyCluster test instance without mutating shared test fixtures.
-
-    :param str/list[str]/None telescope: The telescope(s) to associate with the cluster.
-    :param bool multi_tile_erass: If True, pass a 3.6 deg eRASS search distance so 3 sky tiles are loaded;
-        if False, use the default search distance so only 1 sky tile is loaded.
-    :return: A fresh GalaxyCluster instance.
-    :rtype: GalaxyCluster
-    """
-    uses_erass = telescope is None or telescope == "erass" or (isinstance(telescope, list) and "erass" in telescope)
-    search_dist = {"erass": Quantity(3.6, "deg")} if (multi_tile_erass and uses_erass) else None
-    return GalaxyCluster(
-        float(SRC_INFO["ra"]),
-        float(SRC_INFO["dec"]),
-        float(SRC_INFO["z"]),
-        r500=Quantity(500, "kpc"),
-        name=str(SRC_INFO["name"]),
-        use_peak=False,
-        telescope=telescope,
-        search_distance=search_dist,
-        load_profiles=False,
-        load_fits=False,
-    )
 
 
 def _assert_no_combined_prefix_warnings(
@@ -79,6 +52,7 @@ def _assert_no_combined_prefix_warnings(
     :param unittest.TestCase test_case: The active unittest.TestCase instance.
     :param list[warnings.WarningMessage] caught_warnings: Recorded warnings from warnings.catch_warnings(record=True).
     """
+    # Filter the captured warnings down to any that match the combined_ prefix warning message
     offending = [str(w.message) for w in caught_warnings if _COMBINED_WARN_SUBSTR in str(w.message)]
     test_case.assertEqual(
         len(offending),
@@ -100,6 +74,8 @@ class TestPhotometricRetrieval(unittest.TestCase):
         tag: str = "test",
     ) -> tuple[Image, ExpMap, RateMap]:
         """Construct a synthetic (Image, ExpMap, RateMap) triplet without requiring files on disk."""
+        # Build synthetic Image and ExpMap instances with check_exists=False so no FITS files are required on disk,
+        #  and combine them into a RateMap for the same (obs_id, inst) pair
         im = Image(
             f"/tmp/fake_{telescope}_{obs_id}_{inst}_{tag}_img.fits",
             obs_id,
@@ -130,11 +106,15 @@ class TestPhotometricRetrieval(unittest.TestCase):
     @require_sas
     def test_xmm_real_image_retrieval_specificity(self) -> None:
         """Test that real XMM image retrieval distinguishes between individual instruments and combined."""
+        # Retrieve the shared XMM test GalaxyCluster and generate both individual-instrument images
+        #  and a mosaic image across all XMM observations and instruments
         src = get_test_source("xmm")
         lo, hi = Quantity(0.5, "keV"), Quantity(2.0, "keV")
         evselect_image(src, lo, hi)
         emosaic(src, "image", lo, hi)
 
+        # Retrieve individual images, the combined image via the convenience wrapper, and the combined image
+        #  via get_images with explicit obs_id='combined' and inst='combined', recording any warnings
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             imgs = src.get_images(lo_en=lo, hi_en=hi, telescope="xmm")
@@ -147,12 +127,16 @@ class TestPhotometricRetrieval(unittest.TestCase):
                 telescope="xmm",
             )
 
+        # Ensure that get_images with default arguments returns only individual (ObsID, instrument) images
+        #  and does not mix in combined products
         if not isinstance(imgs, list):
             imgs = [imgs]
         for im in imgs:
             self.assertNotEqual(im.instrument, "combined")
             self.assertNotEqual(im.obs_id, "combined")
 
+        # Verify that the combined image has obs_id='combined' and instrument='combined', and that both
+        #  get_combined_images and get_images('combined', 'combined') return the exact same product
         self.assertIsInstance(comb_img, Image)
         self.assertEqual(comb_img.obs_id, "combined")
         self.assertEqual(comb_img.instrument, "combined")
@@ -162,9 +146,12 @@ class TestPhotometricRetrieval(unittest.TestCase):
     @require_esass
     def test_erass_multi_tile_real_image_retrieval(self) -> None:
         """Test real eRASS image retrieval when 3 sky tiles are loaded."""
+        # Retrieve the shared eRASS test GalaxyCluster (which loads 3 sky tiles via the 3.6 deg search distance)
         src = get_test_source("erass")
         self.assertGreater(len(src.obs_ids["erass"]), 1)
 
+        # Generate per-skytile images (where each sky tile's event list already combines TMs, so inst='combined')
+        #  as well as a cross-skytile combined image
         lo, hi = Quantity(0.5, "keV"), Quantity(2.0, "keV")
         evtool_image(src, lo, hi, combine_obs=False)
         combine_phot_prod(src, "image", lo, hi)
@@ -182,6 +169,8 @@ class TestPhotometricRetrieval(unittest.TestCase):
                 telescope="erass",
             )
 
+        # Verify we get one per-skytile image per associated eRASS sky tile, each with its sky tile ObsID
+        #  and instrument='combined'
         self.assertIsInstance(imgs, list)
         assert isinstance(imgs, list)
         self.assertEqual(len(imgs), len(src.obs_ids["erass"]))
@@ -189,6 +178,7 @@ class TestPhotometricRetrieval(unittest.TestCase):
             self.assertNotEqual(im.obs_id, "combined")
             self.assertEqual(im.instrument, "combined")
 
+        # Verify the cross-skytile combined image has obs_id='combined' and instrument='combined'
         if isinstance(comb_img, list):
             comb_img = comb_img[0]
         self.assertEqual(comb_img.obs_id, "combined")
@@ -204,10 +194,13 @@ class TestPhotometricRetrieval(unittest.TestCase):
         When len(obs_ids['erass']) == 1, evtool_image(..., combine_obs=True) sets use_combine_obs=False and
         stores the image under (obs_id=single_obs, inst='combined') rather than obs_id='combined'.
         """
-        src = _make_fresh_cluster(telescope="erass", multi_tile_erass=False)
+        # Create an uncached eRASS source with multi_tile_erass=False so only the single closest sky tile is associated
+        src = get_test_source("erass", shared=False, load_fits=False, multi_tile_erass=False)
         self.assertEqual(len(src.obs_ids["erass"]), 1)
         single_obs = src.obs_ids["erass"][0]
 
+        # Run evtool_image with combine_obs=True; because there is only 1 sky tile, XGA stores the resulting
+        #  image under the single sky tile's ObsID with inst='combined' rather than obs_id='combined'
         lo, hi = Quantity(0.5, "keV"), Quantity(2.0, "keV")
         evtool_image(src, lo, hi, combine_obs=True)
 
@@ -215,6 +208,7 @@ class TestPhotometricRetrieval(unittest.TestCase):
             warnings.simplefilter("always")
             tile_img = src.get_images(obs_id=single_obs, inst="combined", lo_en=lo, hi_en=hi, telescope="erass")
             all_tile_imgs = src.get_images(inst="combined", lo_en=lo, hi_en=hi, telescope="erass")
+            # Requesting obs_id='combined' via get_combined_images should fail because only 1 sky tile was combined
             with self.assertRaises(NoProductAvailableError):
                 src.get_combined_images(lo_en=lo, hi_en=hi, telescope="erass")
 
@@ -231,28 +225,30 @@ class TestPhotometricRetrieval(unittest.TestCase):
         Verifies both multi-tile (3 sky tiles) and single-tile (1 sky tile) eROSITA configurations alongside XMM,
         and asserts that no combined_ prefix warnings are emitted.
         """
-        src = _make_fresh_cluster(telescope=["xmm", "erass"], multi_tile_erass=True)
-        single_ero_src = _make_fresh_cluster(telescope="erass", multi_tile_erass=False)
+        # Instantiate fresh multi-tile and single-tile test sources so synthetic products do not pollute shared fixtures
+        src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
+        single_ero_src = get_test_source("erass", shared=False, load_fits=False, multi_tile_erass=False)
 
         lo, hi = Quantity(1.1, "keV"), Quantity(2.3, "keV")
         xmm_obs = src.obs_ids["xmm"][0]
         ero_obs = src.obs_ids["erass"][0]
         single_ero_obs = single_ero_src.obs_ids["erass"][0]
 
-        # Quadrant (a): (obs, inst)
+        # Quadrant (a): individual ObsID, individual instrument (obs, inst)
         xmm_a = self._make_phot_triplet(xmm_obs, "pn", lo, hi, "xmm", "qa")
         ero_a = self._make_phot_triplet(ero_obs, "tm1", lo, hi, "erass", "qa")
-        # Quadrant (b): (obs, "combined")
+        # Quadrant (b): individual ObsID, combined instruments (obs, "combined")
         xmm_b = self._make_phot_triplet(xmm_obs, "combined", lo, hi, "xmm", "qb")
         ero_b = self._make_phot_triplet(ero_obs, "combined", lo, hi, "erass", "qb")
         single_ero_b = self._make_phot_triplet(single_ero_obs, "combined", lo, hi, "erass", "single_qb")
-        # Quadrant (c): ("combined", inst)
+        # Quadrant (c): combined ObsIDs, individual instrument ("combined", inst)
         ero_c = self._make_phot_triplet("combined", "tm1", lo, hi, "erass", "qc")
-        # Quadrant (d): ("combined", "combined")
+        # Quadrant (d): combined ObsIDs, combined instruments ("combined", "combined")
         xmm_d = self._make_phot_triplet("combined", "combined", lo, hi, "xmm", "qd")
         ero_d = self._make_phot_triplet("combined", "combined", lo, hi, "erass", "qd")
         single_ero_d = self._make_phot_triplet("combined", "combined", lo, hi, "erass", "single_qd")
 
+        # Register all synthetic photometric triplets on the respective source instances
         for triplet in (xmm_a, ero_a, xmm_b, ero_b, ero_c, xmm_d, ero_d):
             for prod in triplet:
                 src.update_products(prod, update_inv=False)
@@ -261,10 +257,11 @@ class TestPhotometricRetrieval(unittest.TestCase):
             for prod in triplet:
                 single_ero_src.update_products(prod, update_inv=False)
 
+        # Verify retrieval across all four quadrants via both direct get_* calls and get_combined_* wrappers
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
 
-            # Quadrant (a) retrievals
+            # Quadrant (a) retrievals: (obs, inst)
             self.assertEqual(src.get_images(xmm_obs, "pn", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_a[0])
             self.assertEqual(src.get_expmaps(xmm_obs, "pn", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_a[1])
             self.assertEqual(src.get_ratemaps(xmm_obs, "pn", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_a[2])
@@ -312,7 +309,8 @@ class TestPhotometricRetrieval(unittest.TestCase):
     @require_ciao
     def test_chandra_photometric_retrieval(self) -> None:
         """Test Chandra photometric product retrieval for individual and combined observations."""
-        src = _make_fresh_cluster(telescope="chandra")
+        # Set up an uncached Chandra test source and register both individual ACIS and combined photometric triplets
+        src = get_test_source("chandra", shared=False, load_fits=False)
         lo, hi = Quantity(0.5, "keV"), Quantity(7.0, "keV")
         chandra_obs = src.obs_ids["chandra"][0]
 
@@ -321,6 +319,7 @@ class TestPhotometricRetrieval(unittest.TestCase):
         for prod in (*ind_triplet, *comb_triplet):
             src.update_products(prod, update_inv=False)
 
+        # Confirm individual and combined Chandra photometric retrieval without any combined_ prefix warnings
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             self.assertEqual(
@@ -339,9 +338,11 @@ class TestPhotometricRetrieval(unittest.TestCase):
 
     def test_photometric_expected_failures(self) -> None:
         """Test that missing photometric products and unassociated telescopes raise expected exceptions."""
-        src = _make_fresh_cluster(telescope="xmm")
+        # Create an XMM-only test source and request non-existent energy bands and unassociated telescopes
+        src = get_test_source("xmm", shared=False, load_fits=False)
         lo_missing, hi_missing = Quantity(3.3, "keV"), Quantity(4.4, "keV")
 
+        # Missing energy band requests should raise NoProductAvailableError across all photometric getters
         with self.assertRaises(NoProductAvailableError):
             src.get_images(lo_en=lo_missing, hi_en=hi_missing, telescope="xmm")
 
@@ -360,6 +361,7 @@ class TestPhotometricRetrieval(unittest.TestCase):
         with self.assertRaises(NoProductAvailableError):
             src.get_combined_ratemaps(lo_en=lo_missing, hi_en=hi_missing, telescope="xmm")
 
+        # Requesting products for telescopes not associated with this source should raise NotAssociatedError
         with self.assertRaises(NotAssociatedError):
             src.get_images(telescope="erass")
 
@@ -384,8 +386,12 @@ class TestSpectralRetrieval(unittest.TestCase):
         set_ident: int | None = None,
     ) -> Spectrum:
         """Construct a synthetic Spectrum object without requiring files on disk."""
+        # Convert the inner and outer extraction radii to degrees so the storage key matches BaseSource expectations
         inn_deg = src.convert_radius(inner_rad, "deg")
         out_deg = src.convert_radius(outer_rad, "deg")
+
+        # Create a synthetic Spectrum with check_exists=False and stub out _update_spec_headers so AnnularSpectra
+        #  can wrap these spectra without attempting to open FITS files on disk
         sp = Spectrum(
             f"/tmp/fake_{telescope}_{obs_id}_{inst}_{out_deg.value:.5f}_spec.fits",
             f"/tmp/fake_{telescope}_{obs_id}_{inst}_rmf.fits",
@@ -421,13 +427,16 @@ class TestSpectralRetrieval(unittest.TestCase):
 
         Merged from test_combined_products.py; tests obs_id='combined' with inst='tm1' vs inst='combined'.
         """
+        # Retrieve the shared multi-mission test GalaxyCluster and verify multiple eRASS sky tiles are associated
         src = get_test_source("all")
         if "erass" not in src.obs_ids or len(src.obs_ids.get("erass", [])) <= 1:
             self.skipTest("Need multi-obs eRASS data for disambiguation test")
 
+        # Generate both cross-skytile per-TM spectra (Quadrant (c)) and cross-skytile combined-TM spectra (Quadrant (d))
         srctool_spectrum(src, Quantity(500, "kpc"), combine_tm=False, combine_obs=True)
         srctool_spectrum(src, Quantity(500, "kpc"), combine_tm=True, combine_obs=True)
 
+        # Retrieve the per-TM combined-ObsID spectrum and the fully combined spectrum, checking for any warnings
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             try:
@@ -464,12 +473,15 @@ class TestSpectralRetrieval(unittest.TestCase):
 
         Merged from test_combined_products.py.
         """
+        # Retrieve the shared test GalaxyCluster and generate a combined-ObsID, combined-TM eRASS spectrum
         src = get_test_source("all")
         if "erass" not in src.obs_ids or len(src.obs_ids.get("erass", [])) <= 1:
             self.skipTest("Need multi-obs eRASS data")
 
         srctool_spectrum(src, Quantity(500, "kpc"), combine_tm=True, combine_obs=True)
 
+        # Fetch the combined spectrum both directly via get_spectra(obs_id='combined', ...) and via the
+        #  get_combined_spectra convenience wrapper
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             spec_direct = src.get_spectra(
@@ -488,6 +500,7 @@ class TestSpectralRetrieval(unittest.TestCase):
                 telescope="erass",
             )
 
+        # Verify that both calls return the exact same spectrum product and emit no combined_ prefix warnings
         if not isinstance(spec_direct, list):
             self.assertEqual(spec_direct.path, spec_wrapper.path)
         else:
@@ -496,14 +509,17 @@ class TestSpectralRetrieval(unittest.TestCase):
 
     def test_synthetic_spectra_quadrants_single_and_multi_tile(self) -> None:
         """Test synthetic Spectrum retrieval across all 4 quadrants for XMM and 1-tile / 3-tile eRASS."""
-        src = _make_fresh_cluster(telescope=["xmm", "erass"], multi_tile_erass=True)
-        single_ero_src = _make_fresh_cluster(telescope="erass", multi_tile_erass=False)
+        # Create uncached multi-tile and single-tile test sources so synthetic spectra can be registered cleanly
+        src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
+        single_ero_src = get_test_source("erass", shared=False, load_fits=False, multi_tile_erass=False)
 
         outer_rad = Quantity(420, "kpc")
         xmm_obs = src.obs_ids["xmm"][0]
         ero_obs = src.obs_ids["erass"][0]
         single_ero_obs = single_ero_src.obs_ids["erass"][0]
 
+        # Build synthetic spectra covering Quadrant (a) (obs, inst), Quadrant (b) (obs, 'combined'),
+        #  Quadrant (c) ('combined', inst), and Quadrant (d) ('combined', 'combined')
         sp_xmm_a = self._make_synthetic_spectrum(src, xmm_obs, "pn", outer_rad, telescope="xmm")
         sp_xmm_d = self._make_synthetic_spectrum(src, "combined", "combined", outer_rad, telescope="xmm")
         sp_ero_a = self._make_synthetic_spectrum(src, ero_obs, "tm1", outer_rad, telescope="erass")
@@ -511,6 +527,7 @@ class TestSpectralRetrieval(unittest.TestCase):
         sp_ero_c = self._make_synthetic_spectrum(src, "combined", "tm1", outer_rad, telescope="erass")
         sp_ero_d = self._make_synthetic_spectrum(src, "combined", "combined", outer_rad, telescope="erass")
 
+        # Also build Quadrant (b) and Quadrant (d) synthetic spectra for the 1-tile eRASS source
         sp_single_b = self._make_synthetic_spectrum(
             single_ero_src, single_ero_obs, "combined", outer_rad, telescope="erass"
         )
@@ -518,12 +535,14 @@ class TestSpectralRetrieval(unittest.TestCase):
             single_ero_src, "combined", "combined", outer_rad, telescope="erass"
         )
 
+        # Register the synthetic spectra on their respective sources
         for sp in (sp_xmm_a, sp_xmm_d, sp_ero_a, sp_ero_b, sp_ero_c, sp_ero_d):
             src.update_products(sp, update_inv=False)
 
         for sp in (sp_single_b, sp_single_d):
             single_ero_src.update_products(sp, update_inv=False)
 
+        # Retrieve each quadrant's spectrum and verify that get_combined_spectra raises NotImplementedError for XMM
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             self.assertEqual(src.get_spectra(outer_rad, obs_id=xmm_obs, inst="pn", telescope="xmm"), sp_xmm_a)
@@ -559,7 +578,8 @@ class TestSpectralRetrieval(unittest.TestCase):
     @require_ciao
     def test_chandra_spectra_retrieval(self) -> None:
         """Test Chandra individual and combined spectrum retrieval."""
-        src = _make_fresh_cluster(telescope="chandra")
+        # Set up an uncached Chandra source and register individual ACIS and combined synthetic spectra
+        src = get_test_source("chandra", shared=False, load_fits=False)
         outer_rad = Quantity(400, "kpc")
         chandra_obs = src.obs_ids["chandra"][0]
 
@@ -568,6 +588,7 @@ class TestSpectralRetrieval(unittest.TestCase):
         src.update_products(sp_ind, update_inv=False)
         src.update_products(sp_comb, update_inv=False)
 
+        # Verify Chandra spectrum retrieval via get_spectra and confirm get_combined_spectra raises NotImplementedError
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             self.assertEqual(src.get_spectra(outer_rad, obs_id=chandra_obs, inst="acis", telescope="chandra"), sp_ind)
@@ -581,7 +602,9 @@ class TestSpectralRetrieval(unittest.TestCase):
 
     def test_annular_spectra_retrieval(self) -> None:
         """Test AnnularSpectra retrieval for both per-(ObsID, inst) XMM and combined eRASS sets."""
-        src = _make_fresh_cluster(telescope=["xmm", "erass"], multi_tile_erass=True)
+        # Create an uncached XMM + eRASS test source to test both individual-spectrum and combined-spectrum
+        #  AnnularSpectra
+        src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
         rads = Quantity([0, 200, 500], "kpc")
 
         # XMM AnnularSpectra spanning all associated (obs_id, inst) pairs
@@ -620,6 +643,7 @@ class TestSpectralRetrieval(unittest.TestCase):
         ero_ann = AnnularSpectra(ero_specs)
         src.update_products(ero_ann, update_inv=False)
 
+        # Verify retrieval of both XMM and eRASS AnnularSpectra by annular boundary radii and by set_id
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             self.assertEqual(src.get_annular_spectra(radii=rads, telescope="xmm"), xmm_ann)
@@ -631,8 +655,11 @@ class TestSpectralRetrieval(unittest.TestCase):
 
     def test_spectral_expected_failures(self) -> None:
         """Test that missing spectra/annular spectra and unassociated telescopes raise expected exceptions."""
-        src = _make_fresh_cluster(telescope=["xmm", "erass"], multi_tile_erass=False)
+        # Create an uncached XMM + eRASS source and verify expected exceptions for missing products and telescopes
+        src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=False)
 
+        # Requesting non-existent spectra or annular spectra should raise NoProductAvailableError (or
+        #  NotImplementedError when get_combined_spectra is called for a non-eROSITA mission)
         with self.assertRaises(NoProductAvailableError):
             src.get_spectra(Quantity(999, "kpc"), telescope="xmm")
 
@@ -645,6 +672,7 @@ class TestSpectralRetrieval(unittest.TestCase):
         with self.assertRaises(NoProductAvailableError):
             src.get_annular_spectra(set_id=999999, telescope="xmm")
 
+        # Requesting spectra or annular spectra for an unassociated telescope should raise NotAssociatedError
         with self.assertRaises(NotAssociatedError):
             src.get_spectra(Quantity(500, "kpc"), telescope="chandra")
 
@@ -668,6 +696,7 @@ class TestLightCurveRetrieval(unittest.TestCase):
         pattern_expr: str = "<=4",
     ) -> LightCurve:
         """Construct a synthetic LightCurve object without requiring files on disk."""
+        # Convert the outer radius to degrees and instantiate a synthetic LightCurve with check_exists=False
         inn_deg = Quantity(0.0, "deg")
         out_deg = src.convert_radius(outer_rad, "deg")
         return LightCurve(
@@ -692,8 +721,9 @@ class TestLightCurveRetrieval(unittest.TestCase):
 
     def test_synthetic_lightcurve_retrieval_xmm_and_erass(self) -> None:
         """Test LightCurve retrieval across individual and combined modes for XMM and 1-tile / 3-tile eRASS."""
-        src = _make_fresh_cluster(telescope=["xmm", "erass"], multi_tile_erass=True)
-        single_ero_src = _make_fresh_cluster(telescope="erass", multi_tile_erass=False)
+        # Instantiate fresh multi-tile and single-tile test sources for synthetic LightCurve registration
+        src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
+        single_ero_src = get_test_source("erass", shared=False, load_fits=False, multi_tile_erass=False)
 
         outer_rad = Quantity(333, "kpc")
         lo, hi = Quantity(0.5, "keV"), Quantity(2.0, "keV")
@@ -703,6 +733,7 @@ class TestLightCurveRetrieval(unittest.TestCase):
         ero_obs = src.obs_ids["erass"][0]
         single_ero_obs = single_ero_src.obs_ids["erass"][0]
 
+        # Build synthetic light curves across Quadrant (a), Quadrant (b), Quadrant (c), and Quadrant (d)
         lc_xmm_pn = self._make_synthetic_lightcurve(
             src, xmm_obs, "pn", outer_rad, telescope="xmm", lo_en=lo, hi_en=hi, time_bin=time_bin, pattern_expr="<=4"
         )
@@ -776,12 +807,14 @@ class TestLightCurveRetrieval(unittest.TestCase):
             pattern_expr="15",
         )
 
+        # Register the synthetic light curves on their respective sources
         for lc in (lc_xmm_pn, lc_xmm_comb, lc_ero_a, lc_ero_b, lc_ero_c, lc_ero_d):
             src.update_products(lc, update_inv=False)
 
         for lc in (lc_single_b, lc_single_d):
             single_ero_src.update_products(lc, update_inv=False)
 
+        # Verify retrieval across all four quadrants via get_lightcurves and get_combined_lightcurves
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             self.assertEqual(
@@ -852,7 +885,8 @@ class TestLightCurveRetrieval(unittest.TestCase):
     @require_ciao
     def test_chandra_lightcurve_retrieval(self) -> None:
         """Test Chandra light curve retrieval for individual and combined observations."""
-        src = _make_fresh_cluster(telescope="chandra")
+        # Create an uncached Chandra source and register individual ACIS and combined synthetic light curves
+        src = get_test_source("chandra", shared=False, load_fits=False)
         outer_rad = Quantity(500, "kpc")
         lo, hi = Quantity(0.5, "keV"), Quantity(7.0, "keV")
         chandra_obs = src.obs_ids["chandra"][0]
@@ -866,6 +900,7 @@ class TestLightCurveRetrieval(unittest.TestCase):
         src.update_products(lc_ind, update_inv=False)
         src.update_products(lc_comb, update_inv=False)
 
+        # Verify individual and combined Chandra light curve retrieval without any combined_ prefix warnings
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             self.assertEqual(
@@ -885,7 +920,9 @@ class TestLightCurveRetrieval(unittest.TestCase):
 
     def test_lightcurve_expected_failures(self) -> None:
         """Test that missing light curves and unassociated telescopes raise expected exceptions."""
-        src = _make_fresh_cluster(telescope="xmm")
+        # Create an XMM-only test source and check expected failures for missing products, invalid pattern types,
+        #  and unassociated telescopes
+        src = get_test_source("xmm", shared=False, load_fits=False)
 
         with self.assertRaises(NoProductAvailableError):
             src.get_lightcurves(Quantity(500, "kpc"), time_bin_size=Quantity(999, "s"), telescope="xmm")
@@ -893,6 +930,8 @@ class TestLightCurveRetrieval(unittest.TestCase):
         with self.assertRaises(NoProductAvailableError):
             src.get_combined_lightcurves(Quantity(500, "kpc"), pattern={"combined": "<=4"}, telescope="xmm")
 
+        # For XMM (where multiple instruments have distinct default patterns), passing a bare string pattern
+        #  when inst='combined' should raise a TypeError requiring a dictionary
         with self.assertRaises(TypeError):
             src.get_combined_lightcurves(Quantity(500, "kpc"), pattern="<=4", telescope="xmm")
 
@@ -909,12 +948,15 @@ class TestProfileRetrieval(unittest.TestCase):
 
     def tearDown(self) -> None:
         """Remove any temporary profile files saved to disk by BaseSource.update_products."""
+        # BaseSource.update_products saves profiles to disk when registering them, so remove those temporary files
+        #  after each test completes
         for prof in self._created_profiles:
             if hasattr(prof, "save_path") and os.path.exists(prof.save_path):
                 os.remove(prof.save_path)
 
     def _register_profile(self, src: GalaxyCluster, prof: _P) -> _P:
         """Store a profile on src and track it for cleanup in tearDown."""
+        # Record the profile for tearDown cleanup and register it in src._products
         self._created_profiles.append(prof)
         src.update_products(prof, update_inv=False)
         return prof
@@ -932,6 +974,7 @@ class TestProfileRetrieval(unittest.TestCase):
         min_snr: float | int = 0.0,
     ) -> SurfaceBrightness1D:
         """Construct a synthetic SurfaceBrightness1D profile and its underlying RateMap."""
+        # Build synthetic Image, ExpMap, and RateMap instances to serve as the parent RateMap for SurfaceBrightness1D
         im = Image(
             f"/tmp/fake_{telescope}_{obs_id}_{inst}_sb_img.fits",
             obs_id,
@@ -958,6 +1001,8 @@ class TestProfileRetrieval(unittest.TestCase):
         )
         rt = RateMap(im, ex)
 
+        # Define radial bins, uncertainties, angular conversions, and surface brightness values for the synthetic
+        #  profile
         rads = Quantity([50, 175, 375], "kpc")
         rads_err = Quantity([50, 75, 125], "kpc")
         deg_rads = src.convert_radius(rads, "deg")
@@ -987,14 +1032,17 @@ class TestProfileRetrieval(unittest.TestCase):
 
     def test_get_profiles_and_get_combined_profiles_quadrants(self) -> None:
         """Test BaseSource.get_profiles and get_combined_profiles across all 4 quadrants."""
-        src = _make_fresh_cluster(telescope=["xmm", "erass"], multi_tile_erass=True)
-        single_ero_src = _make_fresh_cluster(telescope="erass", multi_tile_erass=False)
+        # Create uncached multi-tile and single-tile test sources for registering synthetic surface brightness profiles
+        src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
+        single_ero_src = get_test_source("erass", shared=False, load_fits=False, multi_tile_erass=False)
 
         outer_rad = Quantity(500, "kpc")
         xmm_obs = src.obs_ids["xmm"][0]
         ero_obs = src.obs_ids["erass"][0]
         single_ero_obs = single_ero_src.obs_ids["erass"][0]
 
+        # Register synthetic surface brightness profiles across Quadrant (a), Quadrant (b), Quadrant (c), and
+        #  Quadrant (d)
         sb_xmm_a = self._register_profile(src, self._make_sb_profile(src, xmm_obs, "pn", outer_rad, telescope="xmm"))
         sb_xmm_d = self._register_profile(
             src, self._make_sb_profile(src, "combined", "combined", outer_rad, telescope="xmm")
@@ -1010,6 +1058,7 @@ class TestProfileRetrieval(unittest.TestCase):
             src, self._make_sb_profile(src, "combined", "combined", outer_rad, telescope="erass")
         )
 
+        # Also register Quadrant (b) and Quadrant (d) surface brightness profiles on the 1-tile eRASS source
         sb_single_b = self._register_profile(
             single_ero_src,
             self._make_sb_profile(single_ero_src, single_ero_obs, "combined", outer_rad, telescope="erass"),
@@ -1019,6 +1068,7 @@ class TestProfileRetrieval(unittest.TestCase):
             self._make_sb_profile(single_ero_src, "combined", "combined", outer_rad, telescope="erass"),
         )
 
+        # Verify retrieval across all four quadrants via get_profiles and get_combined_profiles
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
 
@@ -1064,8 +1114,9 @@ class TestProfileRetrieval(unittest.TestCase):
 
     def test_get_1d_brightness_profile_quadrants(self) -> None:
         """Test ExtendedSource.get_1d_brightness_profile across all 4 (obs_id, inst) quadrants."""
-        src = _make_fresh_cluster(telescope=["xmm", "erass"], multi_tile_erass=True)
-        single_ero_src = _make_fresh_cluster(telescope="erass", multi_tile_erass=False)
+        # Instantiate fresh multi-tile and single-tile test sources for testing get_1d_brightness_profile
+        src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
+        single_ero_src = get_test_source("erass", shared=False, load_fits=False, multi_tile_erass=False)
 
         outer_rad = Quantity(500, "kpc")
         lo, hi = Quantity(0.5, "keV"), Quantity(2.0, "keV")
@@ -1073,6 +1124,7 @@ class TestProfileRetrieval(unittest.TestCase):
         ero_obs = src.obs_ids["erass"][0]
         single_ero_obs = single_ero_src.obs_ids["erass"][0]
 
+        # Register synthetic surface brightness profiles across all four quadrants on the test sources
         sb_xmm_a = self._register_profile(src, self._make_sb_profile(src, xmm_obs, "pn", outer_rad, telescope="xmm"))
         sb_xmm_d = self._register_profile(
             src, self._make_sb_profile(src, "combined", "combined", outer_rad, telescope="xmm")
@@ -1091,6 +1143,7 @@ class TestProfileRetrieval(unittest.TestCase):
             self._make_sb_profile(single_ero_src, single_ero_obs, "combined", outer_rad, telescope="erass"),
         )
 
+        # Verify that get_1d_brightness_profile retrieves the expected profile for each quadrant without warnings
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
 
@@ -1148,13 +1201,14 @@ class TestProfileRetrieval(unittest.TestCase):
 
         Verifies retrieval by outer_rad, radii, and set_id without combined_ prefix warnings.
         """
-        src = _make_fresh_cluster(telescope=["xmm", "erass"], multi_tile_erass=True)
+        # Set up an uncached XMM + eRASS test source and define annular boundaries and midpoint radii
+        src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
         ann_bounds = Quantity([0, 200, 500], "kpc")
         deg_bounds = src.convert_radius(ann_bounds, "deg")
         prof_rads = Quantity([100, 350], "kpc")
         prof_rads_err = Quantity([100, 150], "kpc")
 
-        # Register an eRASS AnnularSpectra set
+        # Register an eRASS AnnularSpectra set so retrieval by radii or set_id can resolve the associated set
         ero_specs: list[Spectrum] = []
         for ann_idx in range(len(ann_bounds) - 1):
             sp = TestSpectralRetrieval._make_synthetic_spectrum(
@@ -1171,6 +1225,8 @@ class TestProfileRetrieval(unittest.TestCase):
         ero_ann = AnnularSpectra(ero_specs)
         src.update_products(ero_ann, update_inv=False)
 
+        # Construct and register synthetic projected temperature, 3D temperature, metallicity, and APEC normalisation
+        #  profiles linked to the eRASS AnnularSpectra set
         fit_conf = "default_test_fit_conf"
         spec_mod = "constant*tbabs*apec"
         proj_temp = self._register_profile(
@@ -1254,6 +1310,7 @@ class TestProfileRetrieval(unittest.TestCase):
             ),
         )
 
+        # Verify each spectral-profile getter when called with default arguments, annular radii, or set_id
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             self.assertEqual(src.get_proj_temp_profiles(telescope="erass"), proj_temp)
@@ -1280,7 +1337,8 @@ class TestProfileRetrieval(unittest.TestCase):
 
         Tests all 4 (obs_id, inst) quadrants as well as method='spec' retrieval by outer_rad and set_id.
         """
-        src = _make_fresh_cluster(telescope=["xmm", "erass"], multi_tile_erass=True)
+        # Create an uncached XMM + eRASS test source and set up radial bins and synthetic density values
+        src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
         outer_rad = Quantity(500, "kpc")
         xmm_obs = src.obs_ids["xmm"][0]
         ero_obs = src.obs_ids["erass"][0]
@@ -1291,6 +1349,7 @@ class TestProfileRetrieval(unittest.TestCase):
         dens_vals = Quantity([1e-2, 5e-3, 1e-3], "1 / cm^3")
         dens_errs = Quantity([1e-3, 5e-4, 1e-4], "1 / cm^3")
 
+        # Register parent surface brightness profiles across Quadrant (a), Quadrant (b), Quadrant (c), and Quadrant (d)
         sb_xmm_a = self._register_profile(src, self._make_sb_profile(src, xmm_obs, "pn", outer_rad, telescope="xmm"))
         sb_ero_b = self._register_profile(
             src, self._make_sb_profile(src, ero_obs, "combined", outer_rad, telescope="erass")
@@ -1302,6 +1361,7 @@ class TestProfileRetrieval(unittest.TestCase):
             src, self._make_sb_profile(src, "combined", "combined", outer_rad, telescope="erass")
         )
 
+        # Register surface-brightness-based ('onion' deprojection) 3D gas density profiles for each quadrant
         dens_xmm_a = self._register_profile(
             src,
             GasDensity3D(
@@ -1375,7 +1435,8 @@ class TestProfileRetrieval(unittest.TestCase):
             ),
         )
 
-        # Also set up a spectral-based density profile
+        # Also set up an AnnularSpectra set, an APECNormalisation1D profile, and a spectral-based ('spec') density
+        #  profile
         ann_bounds = Quantity([0, 200, 500], "kpc")
         deg_bounds = src.convert_radius(ann_bounds, "deg")
         spec_rads = Quantity([100, 350], "kpc")
@@ -1440,6 +1501,7 @@ class TestProfileRetrieval(unittest.TestCase):
             ),
         )
 
+        # Verify retrieval of both surface-brightness-based and spectral-based density profiles across all quadrants
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
 
@@ -1503,7 +1565,9 @@ class TestProfileRetrieval(unittest.TestCase):
 
         Verifies both unfiltered retrieval and retrieval filtered by temp_prof, dens_prof, model names, and radii.
         """
-        src = _make_fresh_cluster(telescope="xmm")
+        # Create an uncached XMM test source and define radial bins for the 3D temperature, density, entropy,
+        #  and hydrostatic mass profiles
+        src = get_test_source("xmm", shared=False, load_fits=False)
         outer_rad = Quantity(500, "kpc")
 
         ann_bounds = Quantity([0, 100, 250, 500], "kpc")
@@ -1512,6 +1576,7 @@ class TestProfileRetrieval(unittest.TestCase):
         prof_rads_err = Quantity([50, 75, 125], "kpc")
         deg_prof_rads = src.convert_radius(prof_rads, "deg")
 
+        # Construct parametric 1D temperature and density models with synthetic MCMC posterior parameter distributions
         num_samples = 200
         rng = np.random.default_rng(42)
 
@@ -1550,6 +1615,7 @@ class TestProfileRetrieval(unittest.TestCase):
         dens_model.success = True
         dens_model.fit_method = "mcmc"
 
+        # Build and register the parent GasTemperature3D and GasDensity3D profiles with their fitted parametric models
         temp_3d = GasTemperature3D(
             prof_rads,
             Quantity([5.0, 4.2, 3.2], "keV"),
@@ -1592,6 +1658,8 @@ class TestProfileRetrieval(unittest.TestCase):
         dens_3d.add_model_fit(dens_model, "mcmc")
         self._register_profile(src, dens_3d)
 
+        # Construct and register SpecificEntropy and HydrostaticMass profiles derived from the 3D temperature and
+        #  density
         entropy_prof = self._register_profile(
             src,
             SpecificEntropy(
@@ -1629,6 +1697,7 @@ class TestProfileRetrieval(unittest.TestCase):
             ),
         )
 
+        # Verify both unfiltered and filtered retrieval of the entropy and hydrostatic mass profiles
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
 
@@ -1672,7 +1741,8 @@ class TestProfileRetrieval(unittest.TestCase):
     @require_ciao
     def test_chandra_profile_retrieval(self) -> None:
         """Test Chandra profile retrieval for individual and combined observations."""
-        src = _make_fresh_cluster(telescope="chandra")
+        # Set up an uncached Chandra source and register individual ACIS and combined surface brightness profiles
+        src = get_test_source("chandra", shared=False, load_fits=False)
         outer_rad = Quantity(500, "kpc")
         lo, hi = Quantity(0.5, "keV"), Quantity(7.0, "keV")
         chandra_obs = src.obs_ids["chandra"][0]
@@ -1684,6 +1754,7 @@ class TestProfileRetrieval(unittest.TestCase):
             src, self._make_sb_profile(src, "combined", "combined", outer_rad, telescope="chandra", lo_en=lo, hi_en=hi)
         )
 
+        # Verify Chandra profile retrieval via get_profiles and get_combined_profiles without warnings
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             self.assertEqual(
@@ -1696,8 +1767,11 @@ class TestProfileRetrieval(unittest.TestCase):
 
     def test_profile_expected_failures(self) -> None:
         """Test that invalid profile types, missing profiles, and unassociated telescopes raise expected exceptions."""
-        src = _make_fresh_cluster(telescope="xmm")
+        # Create an XMM-only test source with no registered profiles
+        src = get_test_source("xmm", shared=False, load_fits=False)
 
+        # Passing an unrecognized profile type should emit a warning naming the profile type and raise
+        #  NoProductAvailableError
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             with self.assertRaises(NoProductAvailableError):
@@ -1708,6 +1782,7 @@ class TestProfileRetrieval(unittest.TestCase):
             f"Expected unrecognized profile type warning with profile name, got: {warn_msgs}",
         )
 
+        # Requesting missing profiles across all profile getters should raise NoProductAvailableError
         with self.assertRaises(NoProductAvailableError):
             src.get_profiles("brightness", telescope="xmm")
 
@@ -1726,6 +1801,7 @@ class TestProfileRetrieval(unittest.TestCase):
         with self.assertRaises(NoProductAvailableError):
             src.get_hydrostatic_mass_profiles(telescope="xmm")
 
+        # Requesting profiles for an unassociated telescope should raise NotAssociatedError
         with self.assertRaises(NotAssociatedError):
             src.get_profiles("brightness", telescope="erass")
 

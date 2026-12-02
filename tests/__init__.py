@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 7/22/26, 9:08 AM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/2/26, 10:29 AM. Copyright (c) The Contributors.
 """Shared test fixtures, paths, and factory functions for the XGA test suite."""
 
 import os
@@ -50,14 +50,22 @@ _CACHED_SOURCES: dict[str, GalaxyCluster] = {}
 _CACHED_SAMPLES: dict[str, ClusterSample] = {}
 
 
-def get_test_source(telescope: str = "all", shared: bool = True, load_fits: bool = True) -> GalaxyCluster:
+def get_test_source(
+    telescope: str | list[str] = "all",
+    shared: bool = True,
+    load_fits: bool = True,
+    multi_tile_erass: bool = True,
+) -> GalaxyCluster:
     """
     A factory function to provide test sources. This is used to avoid instantiating them at import time.
 
-    :param str telescope: The telescope for which we want a source. Options are 'all', 'xmm', 'erass'.
+    :param str/list[str] telescope: The telescope(s) for which we want a source. Options are 'all', 'xmm', 'erass',
+        'erosita', 'chandra', or a list of those mission names.
     :param bool shared: Whether to return a shared (cached) instance or a fresh one.
     :param bool load_fits: Only applied if shared=False, and controls whether the fresh GalaxyCluster
         instance is set to load existing XSPEC fit information from disk.
+    :param bool multi_tile_erass: If True, pass a 3.6 deg eRASS search distance when eRASS is used so 3 sky tiles
+        are loaded; if False, use the default search distance so only 1 sky tile is loaded.
     :return: The requested source.
     :rtype: GalaxyCluster
     """
@@ -66,58 +74,63 @@ def get_test_source(telescope: str = "all", shared: bool = True, load_fits: bool
     # Reset the load_fits argument to True if shared=True
     load_fits = True if shared else load_fits
 
+    # Validate and normalise the requested telescope argument (supporting 'all', single mission, or list of missions)
+    valid_tels = {"xmm", "erass", "erosita", "chandra"}
+    if isinstance(telescope, str):
+        if telescope == "all":
+            tel_arg: str | list[str] | None = None
+        elif telescope in ["erass", "erosita"]:
+            tel_arg = "erass"
+        elif telescope in valid_tels:
+            tel_arg = telescope
+        else:
+            raise ValueError(f"Unknown mission name: {telescope}")
+    elif isinstance(telescope, list):
+        for tel in telescope:
+            if tel not in valid_tels:
+                raise ValueError(f"Unknown mission name: {tel}")
+        tel_arg = ["erass" if tel == "erosita" else tel for tel in telescope]
+    else:
+        raise TypeError(f"telescope must be a string or list of strings, not {type(telescope)}")
+
+    # Configure the eRASS search distance depending on whether multiple sky tiles or a single tile are requested
+    uses_erass = tel_arg is None or tel_arg == "erass" or (isinstance(tel_arg, list) and "erass" in tel_arg)
+    search_dist = {"erass": Quantity(3.6, "deg")} if (multi_tile_erass and uses_erass) else None
+
+    # Construct the cache key from the normalised telescope selection and multi-tile flag
+    if tel_arg is None:
+        tel_key = "all"
+    elif isinstance(tel_arg, list):
+        tel_key = "_".join(sorted(tel_arg))
+    else:
+        tel_key = tel_arg
+    cache_key = f"{tel_key}_multi{multi_tile_erass}" if uses_erass else tel_key
+
     # If a shared instance is requested, and we have one cached, return it
-    if shared and telescope in _CACHED_SOURCES:
-        return _CACHED_SOURCES[telescope]
+    if shared and cache_key in _CACHED_SOURCES:
+        return _CACHED_SOURCES[cache_key]
 
     # Otherwise we set up the requested source instance for testing.
     ra_val = float(SRC_INFO["ra"])  # type: ignore[arg-type]
     dec_val = float(SRC_INFO["dec"])  # type: ignore[arg-type]
     z_val = float(SRC_INFO["z"])  # type: ignore[arg-type]
     name_val = str(SRC_INFO["name"])
-    if telescope == "all":
-        src = GalaxyCluster(
-            ra_val,
-            dec_val,
-            z_val,
-            r500=Quantity(500, "kpc"),
-            name=name_val,
-            use_peak=False,
-            search_distance={"erass": Quantity(3.6, "deg")},
-            load_profiles=False,
-            load_fits=load_fits,
-        )
-    elif telescope == "xmm":
-        src = GalaxyCluster(
-            ra_val,
-            dec_val,
-            z_val,
-            r500=Quantity(500, "kpc"),
-            name=name_val,
-            use_peak=False,
-            telescope="xmm",
-            load_profiles=False,
-            load_fits=load_fits,
-        )
-    elif telescope in ["erass", "erosita"]:
-        src = GalaxyCluster(
-            ra_val,
-            dec_val,
-            z_val,
-            r500=Quantity(500, "kpc"),
-            name=name_val,
-            use_peak=False,
-            telescope="erass",
-            search_distance={"erass": Quantity(3.6, "deg")},
-            load_profiles=False,
-            load_fits=load_fits,
-        )
-    else:
-        raise ValueError(f"Unknown mission name: {telescope}")
+    src = GalaxyCluster(
+        ra_val,
+        dec_val,
+        z_val,
+        r500=Quantity(500, "kpc"),
+        name=name_val,
+        use_peak=False,
+        telescope=tel_arg,
+        search_distance=search_dist,
+        load_profiles=False,
+        load_fits=load_fits,
+    )
 
     # If a shared instance was requested, cache it
     if shared:
-        _CACHED_SOURCES[telescope] = src
+        _CACHED_SOURCES[cache_key] = src
 
     return src
 
