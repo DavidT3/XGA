@@ -3606,19 +3606,22 @@ class BaseSource:
             were multiple matching products).
         :rtype: Union[BaseProfile1D, List[BaseProfile1D]]
         """
-        # Combined products are those where the obs_id equals 'combined', and we want to make sure that they
-        #  have the combined_ prefix on their product type key
-        if obs_id == "combined" and not search_key.startswith("combined_"):
-            search_key = "combined_" + search_key
-            # warn("A request for a combined ObsID profile was made without the 'combined_' prefix in the "
-            #      "product type; this has been corrected, but please contact the developers.", stacklevel=2)
-
         # Just making sure it ends with profile before we pass to get_products
         if not search_key.endswith("_profile"):
             search_key += "_profile"
 
+        # Combined products are those where the obs_id equals 'combined', and we want to make sure that they
+        #  have the combined_ prefix on their product type key
+        if obs_id == "combined" and not search_key.startswith("combined_"):
+            search_key = "combined_" + search_key
+            warn(
+                "A request for a combined ObsID profile was made without the 'combined_' prefix in the "
+                "product type; this has been corrected, but please contact the developers.",
+                stacklevel=2,
+            )
+
         # Show a warning if a strange profile type has been passed.
-        if prof_type := search_key.replace("combined_", "") not in ALLOWED_PRODUCTS:
+        if (prof_type := search_key.replace("combined_", "")) not in ALLOWED_PRODUCTS:
             prof_allowed = list(set([ptype for ptype in ALLOWED_PRODUCTS if "profile" in ptype]))
             warn(f"{prof_type} is not a recognized profile type; those are {prof_allowed}.", stacklevel=2)
 
@@ -4341,7 +4344,7 @@ class BaseSource:
                 elif p_type == "combined_image":
                     exs = [
                         prod
-                        for prod in self.get_products("combined_expmap", just_obj=False, telescope=tel)
+                        for prod in self.get_products("combined_expmap", obs_id, inst, just_obj=False, telescope=tel)
                         if en_key in prod
                     ]
                     if len(exs) == 1:
@@ -4353,7 +4356,7 @@ class BaseSource:
                 elif p_type == "combined_expmap":
                     ims = [
                         prod
-                        for prod in self.get_products("combined_image", just_obj=False, telescope=tel)
+                        for prod in self.get_products("combined_image", obs_id, inst, just_obj=False, telescope=tel)
                         if en_key in prod[-2]
                     ]
                     if len(ims) != 0:
@@ -4896,8 +4899,9 @@ class BaseSource:
         """
         # All of this is just to make the static type checker happy - otherwise we would just return the
         #  return from _get_phot_prod
+        search_key = "combined_image" if obs_id == "combined" else "image"
         init_matches = self._get_phot_prod(
-            "image", obs_id, inst, lo_en, hi_en, psf_corr, psf_model, psf_bins, psf_algo, psf_iter, telescope
+            search_key, obs_id, inst, lo_en, hi_en, psf_corr, psf_model, psf_bins, psf_algo, psf_iter, telescope
         )
         init_matches = [init_matches] if not isinstance(init_matches, list) else init_matches
 
@@ -4962,7 +4966,8 @@ class BaseSource:
         """
         # All of this is just to make the static type checker happy - otherwise we would just return the
         #  return from _get_phot_prod
-        init_matches = self._get_phot_prod("expmap", obs_id, inst, lo_en, hi_en, False, telescope=telescope)
+        search_key = "combined_expmap" if obs_id == "combined" else "expmap"
+        init_matches = self._get_phot_prod(search_key, obs_id, inst, lo_en, hi_en, False, telescope=telescope)
         init_matches = [init_matches] if not isinstance(init_matches, list) else init_matches
 
         filt_init_matches = [p for p in init_matches if type(p) is ExpMap]
@@ -5064,8 +5069,9 @@ class BaseSource:
         """
         # All of this is just to make the static type checker happy - otherwise we would just return the
         #  return from _get_phot_prod
+        search_key = "combined_ratemap" if obs_id == "combined" else "ratemap"
         init_matches = self._get_phot_prod(
-            "ratemap", obs_id, inst, lo_en, hi_en, psf_corr, psf_model, psf_bins, psf_algo, psf_iter, telescope
+            search_key, obs_id, inst, lo_en, hi_en, psf_corr, psf_model, psf_bins, psf_algo, psf_iter, telescope
         )
         init_matches = [init_matches] if not isinstance(init_matches, list) else init_matches
 
@@ -5662,8 +5668,11 @@ class BaseSource:
             were multiple matching products).
         :rtype: Union[BaseProfile1D, List[BaseProfile1D]]
         """
-        # Combined profiles are those where EITHER obs_id OR inst (or both) equals 'combined'
-        if obs_id == "combined" or inst == "combined":
+        if profile_type.startswith("combined_"):
+            profile_type = profile_type.replace("combined_", "")
+
+        # Combined profiles in the storage dictionary have the 'combined_' prefix when obs_id equals 'combined'
+        if obs_id == "combined":
             search_key = "combined_" + profile_type + "_profile"
         else:
             search_key = profile_type + "_profile"
@@ -5702,7 +5711,7 @@ class BaseSource:
     def get_combined_profiles(
         self,
         profile_type: str,
-        inst: str | None = None,
+        inst: str | None = "combined",
         central_coord: Quantity | None = None,
         radii: Quantity | None = None,
         annuli_bound_radii: Quantity | None = None,
@@ -5717,9 +5726,9 @@ class BaseSource:
         This is equivalent to calling get_profiles() with obs_id='combined' and/or inst='combined'.
 
         :param str profile_type: The string profile type of the profile(s) you wish to retrieve.
-        :param str inst: Optionally, a specific instrument to search for. The default is None, which means all
-            combined profiles matching the other criteria will be returned. Pass 'combined' to retrieve
-            multi-instrument combined profiles.
+        :param str inst: Optionally, a specific instrument to search for. The default is 'combined', which retrieves
+            multi-instrument combined profiles; pass None to fetch all combined-obs, 'real' inst profiles, or pass
+            a specific instrument name for single-instrument combined-obs profiles.
         :param Quantity central_coord: The central coordinate of the profile you wish to retrieve, the default
             is None which means the method will use the default coordinate of this source.
         :param Quantity radii: The central radii of the profile points, it is not likely that this option will be
@@ -5844,7 +5853,7 @@ class BaseSource:
         # This is where we set up the search string for the patterns specified by the user.
         if pattern is None:
             patt_search: str | dict = "_pattern"
-        elif isinstance(pattern, str) and telescope is not None:
+        elif isinstance(pattern, str) and pattern == "default" and telescope is not None:
             # Using a separate variable name for the default pattern dictionary to make Mypy happy
             default_patterns = {
                 "xmm": {"pn": "<=4", "mos": "<=12"},
@@ -5896,8 +5905,10 @@ class BaseSource:
         for lc in filt_some_lcs:
             if isinstance(patt_search, str):
                 rel_patt_search = patt_search
-            else:
+            elif lc.instrument in patt_search:
                 rel_patt_search = patt_search[lc.instrument]
+            else:
+                continue
 
             if rel_patt_search in lc.storage_key:
                 matched_prods.append(lc)
@@ -8251,7 +8262,7 @@ class BaseSource:
 
         # We attempt to load in matching XGA products if that was the behaviour set by load_products on init
         if self._load_products:
-            self._existing_xga_products(self._load_fits, True, True)
+            self._existing_xga_products(self._load_fits, self._load_spectra, self._load_profiles)
 
     def obs_check(self, reg_type: str, threshold_fraction: float = 0.5) -> dict:
         """

@@ -1001,8 +1001,6 @@ class ClusterSample(BaseSample):
                     dens_profs = gcs.get_density_profiles(
                         out_rad_vals[gcs_ind],
                         method,
-                        None,
-                        None,
                         radii=None,
                         pix_step=pix_step,
                         min_snr=min_snr,
@@ -1018,8 +1016,6 @@ class ClusterSample(BaseSample):
                     dens_profs = gcs.get_density_profiles(
                         out_rad_vals,
                         method,
-                        None,
-                        None,
                         radii=None,
                         pix_step=pix_step,
                         min_snr=min_snr,
