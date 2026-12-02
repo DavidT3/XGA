@@ -597,6 +597,9 @@ class GalaxyCluster(ExtendedSource):
         # Time to start actually finding profiles - firstly we'll make use of the _get_prof_prod method to get
         #  profiles that meet some of the general criteria (including the spectral model fit configuration, if
         #  specified), then we'll work on narrowing them down even more.
+        if obs_id == "combined" and not search_key.startswith("combined_"):
+            search_key = "combined_" + search_key
+
         init_matches = self._get_prof_prod(
             search_key,
             central_coord=self.default_coord,
@@ -1422,26 +1425,13 @@ class GalaxyCluster(ExtendedSource):
         elif outer_rad is not None:
             raise ValueError("Outer radius may only be a string or an astropy quantity")
 
-        if (obs_id == "combined" or inst == "combined" or obs_id is None or inst is None) and method != "spec":
-            interim_prods = self.get_combined_profiles(
-                "gas_density", central_coord=central_coord, radii=radii, telescope=telescope
-            )
-        elif method != "spec":
+        if obs_id is None and inst is None:
+            obs_id = "combined"
+            inst = "combined"
+
+        if method != "spec":
             interim_prods = self.get_profiles(
                 "gas_density", obs_id, inst, central_coord, radii=radii, telescope=telescope
-            )
-        elif (obs_id == "combined" or inst == "combined" or obs_id is None or inst is None) and method == "spec":
-            interim_prods = self._get_spec_based_profiles(
-                "combined_gas_density_profile",
-                radii,
-                group_spec,
-                min_counts,
-                min_sn,
-                over_sample,
-                set_id,
-                telescope=telescope,
-                spec_model=spec_model,
-                spec_fit_conf=spec_fit_conf,
             )
         else:
             interim_prods = self._get_spec_based_profiles(
@@ -1452,6 +1442,8 @@ class GalaxyCluster(ExtendedSource):
                 min_sn,
                 over_sample,
                 set_id,
+                obs_id=obs_id,
+                inst=inst,
                 telescope=telescope,
                 spec_model=spec_model,
                 spec_fit_conf=spec_fit_conf,
@@ -1543,7 +1535,7 @@ class GalaxyCluster(ExtendedSource):
         :rtype: Union[SpecificEntropy, List[SpecificEntropy]]
         """
         # Get all the entropy profiles associated with this source
-        matched_prods = self.get_profiles("combined_specific_entropy", telescope=telescope)
+        matched_prods = self.get_combined_profiles("specific_entropy", inst="combined", telescope=telescope)
         # Make sure we have a list of objects
         if not isinstance(matched_prods, list):
             matched_prods = [matched_prods]
@@ -1564,29 +1556,34 @@ class GalaxyCluster(ExtendedSource):
 
         # Checking steps, looking for matches with the information passed by the user.
         if temp_prof is not None:
-            filt_matched_prods = [p for p in filt_matched_prods if p.temperature_profile != temp_prof]
+            filt_matched_prods = [p for p in filt_matched_prods if p.temperature_profile == temp_prof]
 
         if dens_prof is not None:
-            filt_matched_prods = [p for p in filt_matched_prods if p.density_profile != dens_prof]
+            filt_matched_prods = [p for p in filt_matched_prods if p.density_profile == dens_prof]
 
         if temp_model_name is not None:
             filt_matched_prods = [
                 p
                 for p in filt_matched_prods
-                if p.temperature_model is not None and p.temperature_model.name != temp_model_name
+                if p.temperature_model is not None and p.temperature_model.name == temp_model_name
             ]
 
         if dens_model_name is not None:
             filt_matched_prods = [
-                p for p in filt_matched_prods if p.density_model is not None and p.density_model.name != dens_model_name
+                p for p in filt_matched_prods if p.density_model is not None and p.density_model.name == dens_model_name
             ]
 
         if radii is not None:
-            filt_matched_prods = [p for p in filt_matched_prods if p.deg_radii != radii]
+            filt_matched_prods = [
+                p for p in filt_matched_prods if len(p.deg_radii) == len(radii) and (p.deg_radii == radii).all()
+            ]
 
-        if isinstance(filt_matched_prods, list) and len(filt_matched_prods) == 0:
+        if len(filt_matched_prods) == 0:
             raise NoProductAvailableError("No matching entropy profiles can be found.")
-        return filt_matched_prods
+        elif len(filt_matched_prods) == 1:
+            return filt_matched_prods[0]
+        else:
+            return filt_matched_prods
 
     def get_hydrostatic_mass_profiles(
         self,
@@ -1620,7 +1617,7 @@ class GalaxyCluster(ExtendedSource):
         :rtype: Union[HydrostaticMass, List[HydrostaticMass]]
         """
         # Get all the hydrostatic mass profiles associated with this source
-        matched_prods = self.get_profiles("combined_hydrostatic_mass", telescope=telescope)
+        matched_prods = self.get_combined_profiles("hydrostatic_mass", inst="combined", telescope=telescope)
 
         # Make sure the matched_prods variable is a list
         matched_prods = [matched_prods] if not isinstance(matched_prods, list) else matched_prods
@@ -1641,29 +1638,34 @@ class GalaxyCluster(ExtendedSource):
 
         # Checking steps, looking for matches with the information passed by the user.
         if temp_prof is not None:
-            filt_matched_prods = [p for p in filt_matched_prods if p.temperature_profile != temp_prof]
+            filt_matched_prods = [p for p in filt_matched_prods if p.temperature_profile == temp_prof]
 
         if dens_prof is not None:
-            filt_matched_prods = [p for p in filt_matched_prods if p.density_profile != dens_prof]
+            filt_matched_prods = [p for p in filt_matched_prods if p.density_profile == dens_prof]
 
         if temp_model_name is not None:
             filt_matched_prods = [
                 p
                 for p in filt_matched_prods
-                if p.temperature_model is not None and p.temperature_model.name != temp_model_name
+                if p.temperature_model is not None and p.temperature_model.name == temp_model_name
             ]
 
         if dens_model_name is not None:
             filt_matched_prods = [
-                p for p in filt_matched_prods if p.density_model is not None and p.density_model.name != dens_model_name
+                p for p in filt_matched_prods if p.density_model is not None and p.density_model.name == dens_model_name
             ]
 
         if radii is not None:
-            filt_matched_prods = [p for p in filt_matched_prods if p.deg_radii != radii]
+            filt_matched_prods = [
+                p for p in filt_matched_prods if len(p.deg_radii) == len(radii) and (p.deg_radii == radii).all()
+            ]
 
-        if isinstance(filt_matched_prods, list) and len(filt_matched_prods) == 0:
+        if len(filt_matched_prods) == 0:
             raise NoProductAvailableError("No matching hydrostatic mass profiles can be found.")
-        return filt_matched_prods
+        elif len(filt_matched_prods) == 1:
+            return filt_matched_prods[0]
+        else:
+            return filt_matched_prods
 
     def generate_brightness_profile(
         self,
