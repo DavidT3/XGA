@@ -5847,7 +5847,7 @@ class BaseSource:
         # This is where we set up the search string for the patterns specified by the user.
         if pattern is None:
             patt_search: str | dict = "_pattern"
-        elif isinstance(pattern, str) and telescope is not None:
+        elif isinstance(pattern, str) and pattern == "default" and telescope is not None:
             # Using a separate variable name for the default pattern dictionary to make Mypy happy
             default_patterns = {
                 "xmm": {"pn": "<=4", "mos": "<=12"},
@@ -5899,8 +5899,10 @@ class BaseSource:
         for lc in filt_some_lcs:
             if isinstance(patt_search, str):
                 rel_patt_search = patt_search
-            else:
+            elif lc.instrument in patt_search:
                 rel_patt_search = patt_search[lc.instrument]
+            else:
+                continue
 
             if rel_patt_search in lc.storage_key:
                 matched_prods.append(lc)

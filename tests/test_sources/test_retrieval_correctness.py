@@ -790,13 +790,19 @@ class TestLightCurveRetrieval(unittest.TestCase):
             )
             self.assertEqual(
                 src.get_lightcurves(
-                    outer_rad, obs_id="combined", inst="combined", lo_en=lo, hi_en=hi, pattern="<=4", telescope="xmm"
+                    outer_rad,
+                    obs_id="combined",
+                    inst="combined",
+                    lo_en=lo,
+                    hi_en=hi,
+                    pattern={"combined": "<=4"},
+                    telescope="xmm",
                 ),
                 lc_xmm_comb,
             )
             self.assertEqual(
                 src.get_combined_lightcurves(
-                    outer_rad, inst="combined", lo_en=lo, hi_en=hi, pattern="<=4", telescope="xmm"
+                    outer_rad, inst="combined", lo_en=lo, hi_en=hi, pattern={"combined": "<=4"}, telescope="xmm"
                 ),
                 lc_xmm_comb,
             )
@@ -885,6 +891,9 @@ class TestLightCurveRetrieval(unittest.TestCase):
             src.get_lightcurves(Quantity(500, "kpc"), time_bin_size=Quantity(999, "s"), telescope="xmm")
 
         with self.assertRaises(NoProductAvailableError):
+            src.get_combined_lightcurves(Quantity(500, "kpc"), pattern={"combined": "<=4"}, telescope="xmm")
+
+        with self.assertRaises(TypeError):
             src.get_combined_lightcurves(Quantity(500, "kpc"), pattern="<=4", telescope="xmm")
 
         with self.assertRaises(NotAssociatedError):
