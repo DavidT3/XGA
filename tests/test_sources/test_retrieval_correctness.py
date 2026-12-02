@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/2/26, 10:27 AM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/2/26, 10:43 AM. Copyright (c) The Contributors.
 
 """Tests for product retrieval correctness across telescopes, observation counts, and combination modes."""
 
@@ -158,7 +158,7 @@ class TestPhotometricRetrieval(unittest.TestCase):
 
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            # Per-skytile eRASS event lists have instrument='combined' (Quadrant (b))
+            # Per-skytile eRASS event lists combine all telescope modules (TMs), so instrument='combined'
             imgs = src.get_images(inst="combined", lo_en=lo, hi_en=hi, telescope="erass")
             comb_img = src.get_combined_images(lo_en=lo, hi_en=hi, telescope="erass")
             direct_comb_img = src.get_images(
@@ -218,9 +218,9 @@ class TestPhotometricRetrieval(unittest.TestCase):
         self.assertEqual(all_tile_imgs, tile_img)
         _assert_no_combined_prefix_warnings(self, caught)
 
-    def test_synthetic_photometric_quadrants_and_no_warnings(self) -> None:
+    def test_synthetic_photometric_combination_modes_and_no_warnings(self) -> None:
         """
-        Test synthetic Image, ExpMap, and RateMap retrieval across all four (obs_id, inst) quadrants.
+        Test synthetic Image, ExpMap, and RateMap retrieval across individual and combined ObsID and instrument modes.
 
         Verifies both multi-tile (3 sky tiles) and single-tile (1 sky tile) eROSITA configurations alongside XMM,
         and asserts that no combined_ prefix warnings are emitted.
@@ -234,74 +234,89 @@ class TestPhotometricRetrieval(unittest.TestCase):
         ero_obs = src.obs_ids["erass"][0]
         single_ero_obs = single_ero_src.obs_ids["erass"][0]
 
-        # Quadrant (a): individual ObsID, individual instrument (obs, inst)
-        xmm_a = self._make_phot_triplet(xmm_obs, "pn", lo, hi, "xmm", "qa")
-        ero_a = self._make_phot_triplet(ero_obs, "tm1", lo, hi, "erass", "qa")
-        # Quadrant (b): individual ObsID, combined instruments (obs, "combined")
-        xmm_b = self._make_phot_triplet(xmm_obs, "combined", lo, hi, "xmm", "qb")
-        ero_b = self._make_phot_triplet(ero_obs, "combined", lo, hi, "erass", "qb")
-        single_ero_b = self._make_phot_triplet(single_ero_obs, "combined", lo, hi, "erass", "single_qb")
-        # Quadrant (c): combined ObsIDs, individual instrument ("combined", inst)
-        ero_c = self._make_phot_triplet("combined", "tm1", lo, hi, "erass", "qc")
-        # Quadrant (d): combined ObsIDs, combined instruments ("combined", "combined")
-        xmm_d = self._make_phot_triplet("combined", "combined", lo, hi, "xmm", "qd")
-        ero_d = self._make_phot_triplet("combined", "combined", lo, hi, "erass", "qd")
-        single_ero_d = self._make_phot_triplet("combined", "combined", lo, hi, "erass", "single_qd")
+        # Single ObsID and single instrument: (obs, inst)
+        xmm_ind = self._make_phot_triplet(xmm_obs, "pn", lo, hi, "xmm", "ind")
+        ero_ind = self._make_phot_triplet(ero_obs, "tm1", lo, hi, "erass", "ind")
+        # Single ObsID and combined instruments: (obs, "combined")
+        xmm_comb_inst = self._make_phot_triplet(xmm_obs, "combined", lo, hi, "xmm", "comb_inst")
+        ero_comb_inst = self._make_phot_triplet(ero_obs, "combined", lo, hi, "erass", "comb_inst")
+        single_ero_comb_inst = self._make_phot_triplet(single_ero_obs, "combined", lo, hi, "erass", "single_comb_inst")
+        # Combined ObsIDs and single instrument: ("combined", inst)
+        ero_comb_obs = self._make_phot_triplet("combined", "tm1", lo, hi, "erass", "comb_obs")
+        # Combined ObsIDs and combined instruments: ("combined", "combined")
+        xmm_comb = self._make_phot_triplet("combined", "combined", lo, hi, "xmm", "comb")
+        ero_comb = self._make_phot_triplet("combined", "combined", lo, hi, "erass", "comb")
+        single_ero_comb = self._make_phot_triplet("combined", "combined", lo, hi, "erass", "single_comb")
 
         # Register all synthetic photometric triplets on the respective source instances
-        for triplet in (xmm_a, ero_a, xmm_b, ero_b, ero_c, xmm_d, ero_d):
+        for triplet in (xmm_ind, ero_ind, xmm_comb_inst, ero_comb_inst, ero_comb_obs, xmm_comb, ero_comb):
             for prod in triplet:
                 src.update_products(prod, update_inv=False)
 
-        for triplet in (single_ero_b, single_ero_d):
+        for triplet in (single_ero_comb_inst, single_ero_comb):
             for prod in triplet:
                 single_ero_src.update_products(prod, update_inv=False)
 
-        # Verify retrieval across all four quadrants via both direct get_* calls and get_combined_* wrappers
+        # Verify retrieval across all individual and combined ObsID/instrument modes via both direct get_* calls
+        #  and get_combined_* wrappers
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
 
-            # Quadrant (a) retrievals: (obs, inst)
-            self.assertEqual(src.get_images(xmm_obs, "pn", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_a[0])
-            self.assertEqual(src.get_expmaps(xmm_obs, "pn", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_a[1])
-            self.assertEqual(src.get_ratemaps(xmm_obs, "pn", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_a[2])
-            self.assertEqual(src.get_images(ero_obs, "tm1", lo_en=lo, hi_en=hi, telescope="erass"), ero_a[0])
+            # Single ObsID and single instrument retrievals: (obs, inst)
+            self.assertEqual(src.get_images(xmm_obs, "pn", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_ind[0])
+            self.assertEqual(src.get_expmaps(xmm_obs, "pn", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_ind[1])
+            self.assertEqual(src.get_ratemaps(xmm_obs, "pn", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_ind[2])
+            self.assertEqual(src.get_images(ero_obs, "tm1", lo_en=lo, hi_en=hi, telescope="erass"), ero_ind[0])
 
-            # Quadrant (b) retrievals: (obs, "combined")
-            self.assertEqual(src.get_images(xmm_obs, "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_b[0])
-            self.assertEqual(src.get_expmaps(xmm_obs, "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_b[1])
-            self.assertEqual(src.get_ratemaps(xmm_obs, "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_b[2])
-            self.assertEqual(src.get_images(ero_obs, "combined", lo_en=lo, hi_en=hi, telescope="erass"), ero_b[0])
+            # Single ObsID and combined instruments retrievals: (obs, "combined")
+            self.assertEqual(src.get_images(xmm_obs, "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_comb_inst[0])
+            self.assertEqual(
+                src.get_expmaps(xmm_obs, "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_comb_inst[1]
+            )
+            self.assertEqual(
+                src.get_ratemaps(xmm_obs, "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_comb_inst[2]
+            )
+            self.assertEqual(
+                src.get_images(ero_obs, "combined", lo_en=lo, hi_en=hi, telescope="erass"), ero_comb_inst[0]
+            )
             self.assertEqual(
                 single_ero_src.get_images(single_ero_obs, "combined", lo_en=lo, hi_en=hi, telescope="erass"),
-                single_ero_b[0],
+                single_ero_comb_inst[0],
             )
 
-            # Quadrant (c) retrievals: ("combined", inst)
-            self.assertEqual(src.get_images("combined", "tm1", lo_en=lo, hi_en=hi, telescope="erass"), ero_c[0])
-            self.assertEqual(src.get_combined_images(lo_en=lo, hi_en=hi, inst="tm1", telescope="erass"), ero_c[0])
-            self.assertEqual(src.get_expmaps("combined", "tm1", lo_en=lo, hi_en=hi, telescope="erass"), ero_c[1])
-            self.assertEqual(src.get_combined_expmaps(lo_en=lo, hi_en=hi, inst="tm1", telescope="erass"), ero_c[1])
-            self.assertEqual(src.get_ratemaps("combined", "tm1", lo_en=lo, hi_en=hi, telescope="erass"), ero_c[2])
-            self.assertEqual(src.get_combined_ratemaps(lo_en=lo, hi_en=hi, inst="tm1", telescope="erass"), ero_c[2])
+            # Combined ObsIDs and single instrument retrievals: ("combined", inst)
+            self.assertEqual(src.get_images("combined", "tm1", lo_en=lo, hi_en=hi, telescope="erass"), ero_comb_obs[0])
+            self.assertEqual(
+                src.get_combined_images(lo_en=lo, hi_en=hi, inst="tm1", telescope="erass"), ero_comb_obs[0]
+            )
+            self.assertEqual(src.get_expmaps("combined", "tm1", lo_en=lo, hi_en=hi, telescope="erass"), ero_comb_obs[1])
+            self.assertEqual(
+                src.get_combined_expmaps(lo_en=lo, hi_en=hi, inst="tm1", telescope="erass"), ero_comb_obs[1]
+            )
+            self.assertEqual(
+                src.get_ratemaps("combined", "tm1", lo_en=lo, hi_en=hi, telescope="erass"), ero_comb_obs[2]
+            )
+            self.assertEqual(
+                src.get_combined_ratemaps(lo_en=lo, hi_en=hi, inst="tm1", telescope="erass"), ero_comb_obs[2]
+            )
 
-            # Quadrant (d) retrievals: ("combined", "combined") via both get_* and get_combined_*
-            self.assertEqual(src.get_images("combined", "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_d[0])
-            self.assertEqual(src.get_combined_images(lo_en=lo, hi_en=hi, telescope="xmm"), xmm_d[0])
-            self.assertEqual(src.get_expmaps("combined", "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_d[1])
-            self.assertEqual(src.get_combined_expmaps(lo_en=lo, hi_en=hi, telescope="xmm"), xmm_d[1])
-            self.assertEqual(src.get_ratemaps("combined", "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_d[2])
-            self.assertEqual(src.get_combined_ratemaps(lo_en=lo, hi_en=hi, telescope="xmm"), xmm_d[2])
+            # Combined ObsIDs and combined instruments retrievals: ("combined", "combined") via get_* and get_combined_*
+            self.assertEqual(src.get_images("combined", "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_comb[0])
+            self.assertEqual(src.get_combined_images(lo_en=lo, hi_en=hi, telescope="xmm"), xmm_comb[0])
+            self.assertEqual(src.get_expmaps("combined", "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_comb[1])
+            self.assertEqual(src.get_combined_expmaps(lo_en=lo, hi_en=hi, telescope="xmm"), xmm_comb[1])
+            self.assertEqual(src.get_ratemaps("combined", "combined", lo_en=lo, hi_en=hi, telescope="xmm"), xmm_comb[2])
+            self.assertEqual(src.get_combined_ratemaps(lo_en=lo, hi_en=hi, telescope="xmm"), xmm_comb[2])
 
-            self.assertEqual(src.get_images("combined", "combined", lo_en=lo, hi_en=hi, telescope="erass"), ero_d[0])
-            self.assertEqual(src.get_combined_images(lo_en=lo, hi_en=hi, telescope="erass"), ero_d[0])
+            self.assertEqual(src.get_images("combined", "combined", lo_en=lo, hi_en=hi, telescope="erass"), ero_comb[0])
+            self.assertEqual(src.get_combined_images(lo_en=lo, hi_en=hi, telescope="erass"), ero_comb[0])
             self.assertEqual(
                 single_ero_src.get_images("combined", "combined", lo_en=lo, hi_en=hi, telescope="erass"),
-                single_ero_d[0],
+                single_ero_comb[0],
             )
             self.assertEqual(
                 single_ero_src.get_combined_images(lo_en=lo, hi_en=hi, telescope="erass"),
-                single_ero_d[0],
+                single_ero_comb[0],
             )
 
         _assert_no_combined_prefix_warnings(self, caught)
@@ -432,7 +447,7 @@ class TestSpectralRetrieval(unittest.TestCase):
         if "erass" not in src.obs_ids or len(src.obs_ids.get("erass", [])) <= 1:
             self.skipTest("Need multi-obs eRASS data for disambiguation test")
 
-        # Generate both cross-skytile per-TM spectra (Quadrant (c)) and cross-skytile combined-TM spectra (Quadrant (d))
+        # Generate both cross-skytile per-TM spectra and cross-skytile combined-TM spectra
         srctool_spectrum(src, Quantity(500, "kpc"), combine_tm=False, combine_obs=True)
         srctool_spectrum(src, Quantity(500, "kpc"), combine_tm=True, combine_obs=True)
 
@@ -507,8 +522,12 @@ class TestSpectralRetrieval(unittest.TestCase):
             self.assertEqual(len(spec_direct), len(spec_wrapper))
         _assert_no_combined_prefix_warnings(self, caught)
 
-    def test_synthetic_spectra_quadrants_single_and_multi_tile(self) -> None:
-        """Test synthetic Spectrum retrieval across all 4 quadrants for XMM and 1-tile / 3-tile eRASS."""
+    def test_synthetic_spectra_combination_modes_single_and_multi_tile(self) -> None:
+        """
+        Test synthetic Spectrum retrieval across individual and combined ObsID/instrument modes.
+
+        Verifies both XMM and 1-tile / 3-tile eRASS configurations.
+        """
         # Create uncached multi-tile and single-tile test sources so synthetic spectra can be registered cleanly
         src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
         single_ero_src = get_test_source("erass", shared=False, load_fits=False, multi_tile_erass=False)
@@ -518,59 +537,67 @@ class TestSpectralRetrieval(unittest.TestCase):
         ero_obs = src.obs_ids["erass"][0]
         single_ero_obs = single_ero_src.obs_ids["erass"][0]
 
-        # Build synthetic spectra covering Quadrant (a) (obs, inst), Quadrant (b) (obs, 'combined'),
-        #  Quadrant (c) ('combined', inst), and Quadrant (d) ('combined', 'combined')
-        sp_xmm_a = self._make_synthetic_spectrum(src, xmm_obs, "pn", outer_rad, telescope="xmm")
-        sp_xmm_d = self._make_synthetic_spectrum(src, "combined", "combined", outer_rad, telescope="xmm")
-        sp_ero_a = self._make_synthetic_spectrum(src, ero_obs, "tm1", outer_rad, telescope="erass")
-        sp_ero_b = self._make_synthetic_spectrum(src, ero_obs, "combined", outer_rad, telescope="erass")
-        sp_ero_c = self._make_synthetic_spectrum(src, "combined", "tm1", outer_rad, telescope="erass")
-        sp_ero_d = self._make_synthetic_spectrum(src, "combined", "combined", outer_rad, telescope="erass")
+        # Build synthetic spectra covering individual (obs, inst), single-ObsID combined-instrument (obs, 'combined'),
+        #  combined-ObsID single-instrument ('combined', inst), and combined-ObsID combined-instrument
+        #  ('combined', 'combined')
+        sp_xmm_ind = self._make_synthetic_spectrum(src, xmm_obs, "pn", outer_rad, telescope="xmm")
+        sp_xmm_comb = self._make_synthetic_spectrum(src, "combined", "combined", outer_rad, telescope="xmm")
+        sp_ero_ind = self._make_synthetic_spectrum(src, ero_obs, "tm1", outer_rad, telescope="erass")
+        sp_ero_comb_inst = self._make_synthetic_spectrum(src, ero_obs, "combined", outer_rad, telescope="erass")
+        sp_ero_comb_obs = self._make_synthetic_spectrum(src, "combined", "tm1", outer_rad, telescope="erass")
+        sp_ero_comb = self._make_synthetic_spectrum(src, "combined", "combined", outer_rad, telescope="erass")
 
-        # Also build Quadrant (b) and Quadrant (d) synthetic spectra for the 1-tile eRASS source
-        sp_single_b = self._make_synthetic_spectrum(
+        # Also build single-ObsID combined-instrument and combined-ObsID combined-instrument synthetic spectra
+        #  for the 1-tile eRASS source
+        sp_single_comb_inst = self._make_synthetic_spectrum(
             single_ero_src, single_ero_obs, "combined", outer_rad, telescope="erass"
         )
-        sp_single_d = self._make_synthetic_spectrum(
+        sp_single_comb = self._make_synthetic_spectrum(
             single_ero_src, "combined", "combined", outer_rad, telescope="erass"
         )
 
         # Register the synthetic spectra on their respective sources
-        for sp in (sp_xmm_a, sp_xmm_d, sp_ero_a, sp_ero_b, sp_ero_c, sp_ero_d):
+        for sp in (sp_xmm_ind, sp_xmm_comb, sp_ero_ind, sp_ero_comb_inst, sp_ero_comb_obs, sp_ero_comb):
             src.update_products(sp, update_inv=False)
 
-        for sp in (sp_single_b, sp_single_d):
+        for sp in (sp_single_comb_inst, sp_single_comb):
             single_ero_src.update_products(sp, update_inv=False)
 
-        # Retrieve each quadrant's spectrum and verify that get_combined_spectra raises NotImplementedError for XMM
+        # Retrieve each spectrum and verify that get_combined_spectra raises NotImplementedError for XMM
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            self.assertEqual(src.get_spectra(outer_rad, obs_id=xmm_obs, inst="pn", telescope="xmm"), sp_xmm_a)
-            self.assertEqual(src.get_spectra(outer_rad, obs_id="combined", inst="combined", telescope="xmm"), sp_xmm_d)
+            self.assertEqual(src.get_spectra(outer_rad, obs_id=xmm_obs, inst="pn", telescope="xmm"), sp_xmm_ind)
+            self.assertEqual(
+                src.get_spectra(outer_rad, obs_id="combined", inst="combined", telescope="xmm"), sp_xmm_comb
+            )
             with self.assertRaises(NotImplementedError):
                 src.get_combined_spectra(outer_rad, inst="combined", telescope="xmm")
 
-            self.assertEqual(src.get_spectra(outer_rad, obs_id=ero_obs, inst="tm1", telescope="erass"), sp_ero_a)
-            self.assertEqual(src.get_spectra(outer_rad, obs_id=ero_obs, inst="combined", telescope="erass"), sp_ero_b)
-            self.assertEqual(src.get_spectra(outer_rad, obs_id="combined", inst="tm1", telescope="erass"), sp_ero_c)
-            self.assertEqual(src.get_combined_spectra(outer_rad, inst="tm1", telescope="erass"), sp_ero_c)
+            self.assertEqual(src.get_spectra(outer_rad, obs_id=ero_obs, inst="tm1", telescope="erass"), sp_ero_ind)
             self.assertEqual(
-                src.get_spectra(outer_rad, obs_id="combined", inst="combined", telescope="erass"), sp_ero_d
+                src.get_spectra(outer_rad, obs_id=ero_obs, inst="combined", telescope="erass"), sp_ero_comb_inst
             )
-            self.assertEqual(src.get_combined_spectra(outer_rad, inst="combined", telescope="erass"), sp_ero_d)
+            self.assertEqual(
+                src.get_spectra(outer_rad, obs_id="combined", inst="tm1", telescope="erass"), sp_ero_comb_obs
+            )
+            self.assertEqual(src.get_combined_spectra(outer_rad, inst="tm1", telescope="erass"), sp_ero_comb_obs)
+            self.assertEqual(
+                src.get_spectra(outer_rad, obs_id="combined", inst="combined", telescope="erass"), sp_ero_comb
+            )
+            self.assertEqual(src.get_combined_spectra(outer_rad, inst="combined", telescope="erass"), sp_ero_comb)
 
-            # Single-tile eRASS: Quadrant (b) vs Quadrant (d)
+            # Single-tile eRASS: single-skytile combined-TM vs cross-skytile combined-TM
             self.assertEqual(
                 single_ero_src.get_spectra(outer_rad, obs_id=single_ero_obs, inst="combined", telescope="erass"),
-                sp_single_b,
+                sp_single_comb_inst,
             )
             self.assertEqual(
                 single_ero_src.get_spectra(outer_rad, obs_id="combined", inst="combined", telescope="erass"),
-                sp_single_d,
+                sp_single_comb,
             )
             self.assertEqual(
                 single_ero_src.get_combined_spectra(outer_rad, inst="combined", telescope="erass"),
-                sp_single_d,
+                sp_single_comb,
             )
 
         _assert_no_combined_prefix_warnings(self, caught)
@@ -733,7 +760,7 @@ class TestLightCurveRetrieval(unittest.TestCase):
         ero_obs = src.obs_ids["erass"][0]
         single_ero_obs = single_ero_src.obs_ids["erass"][0]
 
-        # Build synthetic light curves across Quadrant (a), Quadrant (b), Quadrant (c), and Quadrant (d)
+        # Build synthetic light curves across individual and combined ObsID/instrument modes
         lc_xmm_pn = self._make_synthetic_lightcurve(
             src, xmm_obs, "pn", outer_rad, telescope="xmm", lo_en=lo, hi_en=hi, time_bin=time_bin, pattern_expr="<=4"
         )
@@ -748,10 +775,10 @@ class TestLightCurveRetrieval(unittest.TestCase):
             time_bin=time_bin,
             pattern_expr="<=4",
         )
-        lc_ero_a = self._make_synthetic_lightcurve(
+        lc_ero_ind = self._make_synthetic_lightcurve(
             src, ero_obs, "tm1", outer_rad, telescope="erass", lo_en=lo, hi_en=hi, time_bin=time_bin, pattern_expr="15"
         )
-        lc_ero_b = self._make_synthetic_lightcurve(
+        lc_ero_comb_inst = self._make_synthetic_lightcurve(
             src,
             ero_obs,
             "combined",
@@ -762,7 +789,7 @@ class TestLightCurveRetrieval(unittest.TestCase):
             time_bin=time_bin,
             pattern_expr="15",
         )
-        lc_ero_c = self._make_synthetic_lightcurve(
+        lc_ero_comb_obs = self._make_synthetic_lightcurve(
             src,
             "combined",
             "tm1",
@@ -773,7 +800,7 @@ class TestLightCurveRetrieval(unittest.TestCase):
             time_bin=time_bin,
             pattern_expr="15",
         )
-        lc_ero_d = self._make_synthetic_lightcurve(
+        lc_ero_comb = self._make_synthetic_lightcurve(
             src,
             "combined",
             "combined",
@@ -784,7 +811,7 @@ class TestLightCurveRetrieval(unittest.TestCase):
             time_bin=time_bin,
             pattern_expr="15",
         )
-        lc_single_b = self._make_synthetic_lightcurve(
+        lc_single_comb_inst = self._make_synthetic_lightcurve(
             single_ero_src,
             single_ero_obs,
             "combined",
@@ -795,7 +822,7 @@ class TestLightCurveRetrieval(unittest.TestCase):
             time_bin=time_bin,
             pattern_expr="15",
         )
-        lc_single_d = self._make_synthetic_lightcurve(
+        lc_single_comb = self._make_synthetic_lightcurve(
             single_ero_src,
             "combined",
             "combined",
@@ -808,13 +835,14 @@ class TestLightCurveRetrieval(unittest.TestCase):
         )
 
         # Register the synthetic light curves on their respective sources
-        for lc in (lc_xmm_pn, lc_xmm_comb, lc_ero_a, lc_ero_b, lc_ero_c, lc_ero_d):
+        for lc in (lc_xmm_pn, lc_xmm_comb, lc_ero_ind, lc_ero_comb_inst, lc_ero_comb_obs, lc_ero_comb):
             src.update_products(lc, update_inv=False)
 
-        for lc in (lc_single_b, lc_single_d):
+        for lc in (lc_single_comb_inst, lc_single_comb):
             single_ero_src.update_products(lc, update_inv=False)
 
-        # Verify retrieval across all four quadrants via get_lightcurves and get_combined_lightcurves
+        # Verify retrieval across all individual and combined ObsID/instrument modes via get_lightcurves
+        #  and get_combined_lightcurves
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             self.assertEqual(
@@ -842,42 +870,42 @@ class TestLightCurveRetrieval(unittest.TestCase):
 
             self.assertEqual(
                 src.get_lightcurves(outer_rad, obs_id=ero_obs, inst="tm1", lo_en=lo, hi_en=hi, telescope="erass"),
-                lc_ero_a,
+                lc_ero_ind,
             )
             self.assertEqual(
                 src.get_lightcurves(outer_rad, obs_id=ero_obs, inst="combined", lo_en=lo, hi_en=hi, telescope="erass"),
-                lc_ero_b,
+                lc_ero_comb_inst,
             )
             self.assertEqual(
                 src.get_lightcurves(outer_rad, obs_id="combined", inst="tm1", lo_en=lo, hi_en=hi, telescope="erass"),
-                lc_ero_c,
+                lc_ero_comb_obs,
             )
             self.assertEqual(
                 src.get_combined_lightcurves(outer_rad, inst="tm1", lo_en=lo, hi_en=hi, telescope="erass"),
-                lc_ero_c,
+                lc_ero_comb_obs,
             )
             self.assertEqual(
                 src.get_lightcurves(
                     outer_rad, obs_id="combined", inst="combined", lo_en=lo, hi_en=hi, telescope="erass"
                 ),
-                lc_ero_d,
+                lc_ero_comb,
             )
             self.assertEqual(
                 src.get_combined_lightcurves(outer_rad, inst="combined", lo_en=lo, hi_en=hi, telescope="erass"),
-                lc_ero_d,
+                lc_ero_comb,
             )
 
             self.assertEqual(
                 single_ero_src.get_lightcurves(
                     outer_rad, obs_id=single_ero_obs, inst="combined", lo_en=lo, hi_en=hi, telescope="erass"
                 ),
-                lc_single_b,
+                lc_single_comb_inst,
             )
             self.assertEqual(
                 single_ero_src.get_combined_lightcurves(
                     outer_rad, inst="combined", lo_en=lo, hi_en=hi, telescope="erass"
                 ),
-                lc_single_d,
+                lc_single_comb,
             )
 
         _assert_no_combined_prefix_warnings(self, caught)
@@ -1030,8 +1058,8 @@ class TestProfileRetrieval(unittest.TestCase):
             telescope=telescope,
         )
 
-    def test_get_profiles_and_get_combined_profiles_quadrants(self) -> None:
-        """Test BaseSource.get_profiles and get_combined_profiles across all 4 quadrants."""
+    def test_get_profiles_and_get_combined_profiles_combination_modes(self) -> None:
+        """Test BaseSource.get_profiles and get_combined_profiles across individual and combined modes."""
         # Create uncached multi-tile and single-tile test sources for registering synthetic surface brightness profiles
         src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
         single_ero_src = get_test_source("erass", shared=False, load_fits=False, multi_tile_erass=False)
@@ -1041,79 +1069,82 @@ class TestProfileRetrieval(unittest.TestCase):
         ero_obs = src.obs_ids["erass"][0]
         single_ero_obs = single_ero_src.obs_ids["erass"][0]
 
-        # Register synthetic surface brightness profiles across Quadrant (a), Quadrant (b), Quadrant (c), and
-        #  Quadrant (d)
-        sb_xmm_a = self._register_profile(src, self._make_sb_profile(src, xmm_obs, "pn", outer_rad, telescope="xmm"))
-        sb_xmm_d = self._register_profile(
+        # Register synthetic surface brightness profiles across individual and combined ObsID/instrument modes
+        sb_xmm_ind = self._register_profile(src, self._make_sb_profile(src, xmm_obs, "pn", outer_rad, telescope="xmm"))
+        sb_xmm_comb = self._register_profile(
             src, self._make_sb_profile(src, "combined", "combined", outer_rad, telescope="xmm")
         )
-        sb_ero_a = self._register_profile(src, self._make_sb_profile(src, ero_obs, "tm1", outer_rad, telescope="erass"))
-        sb_ero_b = self._register_profile(
+        sb_ero_ind = self._register_profile(
+            src, self._make_sb_profile(src, ero_obs, "tm1", outer_rad, telescope="erass")
+        )
+        sb_ero_comb_inst = self._register_profile(
             src, self._make_sb_profile(src, ero_obs, "combined", outer_rad, telescope="erass")
         )
-        sb_ero_c = self._register_profile(
+        sb_ero_comb_obs = self._register_profile(
             src, self._make_sb_profile(src, "combined", "tm1", outer_rad, telescope="erass")
         )
-        sb_ero_d = self._register_profile(
+        sb_ero_comb = self._register_profile(
             src, self._make_sb_profile(src, "combined", "combined", outer_rad, telescope="erass")
         )
 
-        # Also register Quadrant (b) and Quadrant (d) surface brightness profiles on the 1-tile eRASS source
-        sb_single_b = self._register_profile(
+        # Also register single-ObsID combined-instrument and combined-ObsID combined-instrument surface brightness
+        #  profiles on the 1-tile eRASS source
+        sb_single_comb_inst = self._register_profile(
             single_ero_src,
             self._make_sb_profile(single_ero_src, single_ero_obs, "combined", outer_rad, telescope="erass"),
         )
-        sb_single_d = self._register_profile(
+        sb_single_comb = self._register_profile(
             single_ero_src,
             self._make_sb_profile(single_ero_src, "combined", "combined", outer_rad, telescope="erass"),
         )
 
-        # Verify retrieval across all four quadrants via get_profiles and get_combined_profiles
+        # Verify retrieval across all individual and combined ObsID/instrument modes via get_profiles
+        #  and get_combined_profiles
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
 
-            # Quadrant (a): (obs, inst)
-            self.assertEqual(src.get_profiles("brightness", obs_id=xmm_obs, inst="pn", telescope="xmm"), sb_xmm_a)
-            self.assertEqual(src.get_profiles("brightness", obs_id=ero_obs, inst="tm1", telescope="erass"), sb_ero_a)
+            # Single ObsID and single instrument: (obs, inst)
+            self.assertEqual(src.get_profiles("brightness", obs_id=xmm_obs, inst="pn", telescope="xmm"), sb_xmm_ind)
+            self.assertEqual(src.get_profiles("brightness", obs_id=ero_obs, inst="tm1", telescope="erass"), sb_ero_ind)
 
-            # Quadrant (b): (obs, "combined")
+            # Single ObsID and combined instruments: (obs, "combined")
             self.assertEqual(
                 src.get_profiles("brightness", obs_id=ero_obs, inst="combined", telescope="erass"),
-                sb_ero_b,
+                sb_ero_comb_inst,
             )
             self.assertEqual(
                 single_ero_src.get_profiles("brightness", obs_id=single_ero_obs, inst="combined", telescope="erass"),
-                sb_single_b,
+                sb_single_comb_inst,
             )
 
-            # Quadrant (c): ("combined", inst)
+            # Combined ObsIDs and single instrument: ("combined", inst)
             self.assertEqual(
                 src.get_profiles("brightness", obs_id="combined", inst="tm1", telescope="erass"),
-                sb_ero_c,
+                sb_ero_comb_obs,
             )
-            self.assertEqual(src.get_combined_profiles("brightness", inst="tm1", telescope="erass"), sb_ero_c)
+            self.assertEqual(src.get_combined_profiles("brightness", inst="tm1", telescope="erass"), sb_ero_comb_obs)
 
-            # Quadrant (d): ("combined", "combined")
+            # Combined ObsIDs and combined instruments: ("combined", "combined")
             self.assertEqual(
                 src.get_profiles("brightness", obs_id="combined", inst="combined", telescope="xmm"),
-                sb_xmm_d,
+                sb_xmm_comb,
             )
-            self.assertEqual(src.get_combined_profiles("brightness", telescope="xmm"), sb_xmm_d)
+            self.assertEqual(src.get_combined_profiles("brightness", telescope="xmm"), sb_xmm_comb)
             self.assertEqual(
                 src.get_profiles("brightness", obs_id="combined", inst="combined", telescope="erass"),
-                sb_ero_d,
+                sb_ero_comb,
             )
-            self.assertEqual(src.get_combined_profiles("brightness", telescope="erass"), sb_ero_d)
+            self.assertEqual(src.get_combined_profiles("brightness", telescope="erass"), sb_ero_comb)
             self.assertEqual(
                 single_ero_src.get_profiles("brightness", obs_id="combined", inst="combined", telescope="erass"),
-                sb_single_d,
+                sb_single_comb,
             )
-            self.assertEqual(single_ero_src.get_combined_profiles("brightness", telescope="erass"), sb_single_d)
+            self.assertEqual(single_ero_src.get_combined_profiles("brightness", telescope="erass"), sb_single_comb)
 
         _assert_no_combined_prefix_warnings(self, caught)
 
-    def test_get_1d_brightness_profile_quadrants(self) -> None:
-        """Test ExtendedSource.get_1d_brightness_profile across all 4 (obs_id, inst) quadrants."""
+    def test_get_1d_brightness_profile_combination_modes(self) -> None:
+        """Test ExtendedSource.get_1d_brightness_profile across individual and combined ObsID/instrument modes."""
         # Instantiate fresh multi-tile and single-tile test sources for testing get_1d_brightness_profile
         src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
         single_ero_src = get_test_source("erass", shared=False, load_fits=False, multi_tile_erass=False)
@@ -1124,73 +1155,74 @@ class TestProfileRetrieval(unittest.TestCase):
         ero_obs = src.obs_ids["erass"][0]
         single_ero_obs = single_ero_src.obs_ids["erass"][0]
 
-        # Register synthetic surface brightness profiles across all four quadrants on the test sources
-        sb_xmm_a = self._register_profile(src, self._make_sb_profile(src, xmm_obs, "pn", outer_rad, telescope="xmm"))
-        sb_xmm_d = self._register_profile(
+        # Register synthetic surface brightness profiles across individual and combined modes on the test sources
+        sb_xmm_ind = self._register_profile(src, self._make_sb_profile(src, xmm_obs, "pn", outer_rad, telescope="xmm"))
+        sb_xmm_comb = self._register_profile(
             src, self._make_sb_profile(src, "combined", "combined", outer_rad, telescope="xmm")
         )
-        sb_ero_b = self._register_profile(
+        sb_ero_comb_inst = self._register_profile(
             src, self._make_sb_profile(src, ero_obs, "combined", outer_rad, telescope="erass")
         )
-        sb_ero_c = self._register_profile(
+        sb_ero_comb_obs = self._register_profile(
             src, self._make_sb_profile(src, "combined", "tm1", outer_rad, telescope="erass")
         )
-        sb_ero_d = self._register_profile(
+        sb_ero_comb = self._register_profile(
             src, self._make_sb_profile(src, "combined", "combined", outer_rad, telescope="erass")
         )
-        sb_single_b = self._register_profile(
+        sb_single_comb_inst = self._register_profile(
             single_ero_src,
             self._make_sb_profile(single_ero_src, single_ero_obs, "combined", outer_rad, telescope="erass"),
         )
 
-        # Verify that get_1d_brightness_profile retrieves the expected profile for each quadrant without warnings
+        # Verify that get_1d_brightness_profile retrieves the expected profile for each combination mode
+        #  without warnings
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
 
-            # Quadrant (a), including explicit obs_id=None, inst=None (non-combined real instruments only)
+            # Single ObsID and single instrument, including explicit obs_id=None, inst=None (individual instruments)
             self.assertEqual(
                 src.get_1d_brightness_profile(
                     outer_rad, obs_id=xmm_obs, inst="pn", lo_en=lo, hi_en=hi, telescope="xmm"
                 ),
-                sb_xmm_a,
+                sb_xmm_ind,
             )
             self.assertEqual(
                 src.get_1d_brightness_profile(outer_rad, obs_id=None, inst=None, lo_en=lo, hi_en=hi, telescope="xmm"),
-                sb_xmm_a,
+                sb_xmm_ind,
             )
 
-            # Quadrant (b): (obs, "combined")
+            # Single ObsID and combined instruments: (obs, "combined")
             self.assertEqual(
                 src.get_1d_brightness_profile(
                     outer_rad, obs_id=ero_obs, inst="combined", lo_en=lo, hi_en=hi, telescope="erass"
                 ),
-                sb_ero_b,
+                sb_ero_comb_inst,
             )
             self.assertEqual(
                 single_ero_src.get_1d_brightness_profile(
                     outer_rad, obs_id=single_ero_obs, inst="combined", lo_en=lo, hi_en=hi, telescope="erass"
                 ),
-                sb_single_b,
+                sb_single_comb_inst,
             )
 
-            # Quadrant (c): ("combined", inst)
+            # Combined ObsIDs and single instrument: ("combined", inst)
             self.assertEqual(
                 src.get_1d_brightness_profile(
                     outer_rad, obs_id="combined", inst="tm1", lo_en=lo, hi_en=hi, telescope="erass"
                 ),
-                sb_ero_c,
+                sb_ero_comb_obs,
             )
 
-            # Quadrant (d): ("combined", "combined") and default (obs_id="combined", inst="combined")
+            # Combined ObsIDs and combined instruments: ("combined", "combined") and default arguments
             self.assertEqual(
                 src.get_1d_brightness_profile(outer_rad, lo_en=lo, hi_en=hi, telescope="xmm"),
-                sb_xmm_d,
+                sb_xmm_comb,
             )
             self.assertEqual(
                 src.get_1d_brightness_profile(
                     outer_rad, obs_id="combined", inst="combined", lo_en=lo, hi_en=hi, telescope="erass"
                 ),
-                sb_ero_d,
+                sb_ero_comb,
             )
 
         _assert_no_combined_prefix_warnings(self, caught)
@@ -1335,7 +1367,7 @@ class TestProfileRetrieval(unittest.TestCase):
         """
         Test GalaxyCluster.get_density_profiles for both surface-brightness and spectral density methods.
 
-        Tests all 4 (obs_id, inst) quadrants as well as method='spec' retrieval by outer_rad and set_id.
+        Tests individual and combined ObsID/instrument modes as well as method='spec' retrieval by outer_rad and set_id.
         """
         # Create an uncached XMM + eRASS test source and set up radial bins and synthetic density values
         src = get_test_source(["xmm", "erass"], shared=False, load_fits=False, multi_tile_erass=True)
@@ -1349,20 +1381,20 @@ class TestProfileRetrieval(unittest.TestCase):
         dens_vals = Quantity([1e-2, 5e-3, 1e-3], "1 / cm^3")
         dens_errs = Quantity([1e-3, 5e-4, 1e-4], "1 / cm^3")
 
-        # Register parent surface brightness profiles across Quadrant (a), Quadrant (b), Quadrant (c), and Quadrant (d)
-        sb_xmm_a = self._register_profile(src, self._make_sb_profile(src, xmm_obs, "pn", outer_rad, telescope="xmm"))
-        sb_ero_b = self._register_profile(
+        # Register parent surface brightness profiles across individual and combined ObsID/instrument modes
+        sb_xmm_ind = self._register_profile(src, self._make_sb_profile(src, xmm_obs, "pn", outer_rad, telescope="xmm"))
+        sb_ero_comb_inst = self._register_profile(
             src, self._make_sb_profile(src, ero_obs, "combined", outer_rad, telescope="erass")
         )
-        sb_ero_c = self._register_profile(
+        sb_ero_comb_obs = self._register_profile(
             src, self._make_sb_profile(src, "combined", "tm1", outer_rad, telescope="erass")
         )
-        sb_ero_d = self._register_profile(
+        sb_ero_comb = self._register_profile(
             src, self._make_sb_profile(src, "combined", "combined", outer_rad, telescope="erass")
         )
 
-        # Register surface-brightness-based ('onion' deprojection) 3D gas density profiles for each quadrant
-        dens_xmm_a = self._register_profile(
+        # Register surface-brightness-based ('onion' deprojection) 3D gas density profiles for each combination mode
+        dens_xmm_ind = self._register_profile(
             src,
             GasDensity3D(
                 rads,
@@ -1372,7 +1404,7 @@ class TestProfileRetrieval(unittest.TestCase):
                 xmm_obs,
                 "pn",
                 "onion",
-                sb_xmm_a,
+                sb_xmm_ind,
                 radii_err=rads_err,
                 values_err=dens_errs,
                 deg_radii=deg_rads,
@@ -1380,7 +1412,7 @@ class TestProfileRetrieval(unittest.TestCase):
                 telescope="xmm",
             ),
         )
-        dens_ero_b = self._register_profile(
+        dens_ero_comb_inst = self._register_profile(
             src,
             GasDensity3D(
                 rads,
@@ -1390,7 +1422,7 @@ class TestProfileRetrieval(unittest.TestCase):
                 ero_obs,
                 "combined",
                 "onion",
-                sb_ero_b,
+                sb_ero_comb_inst,
                 radii_err=rads_err,
                 values_err=dens_errs,
                 deg_radii=deg_rads,
@@ -1398,7 +1430,7 @@ class TestProfileRetrieval(unittest.TestCase):
                 telescope="erass",
             ),
         )
-        dens_ero_c = self._register_profile(
+        dens_ero_comb_obs = self._register_profile(
             src,
             GasDensity3D(
                 rads,
@@ -1408,7 +1440,7 @@ class TestProfileRetrieval(unittest.TestCase):
                 "combined",
                 "tm1",
                 "onion",
-                sb_ero_c,
+                sb_ero_comb_obs,
                 radii_err=rads_err,
                 values_err=dens_errs,
                 deg_radii=deg_rads,
@@ -1416,7 +1448,7 @@ class TestProfileRetrieval(unittest.TestCase):
                 telescope="erass",
             ),
         )
-        dens_ero_d = self._register_profile(
+        dens_ero_comb = self._register_profile(
             src,
             GasDensity3D(
                 rads,
@@ -1426,7 +1458,7 @@ class TestProfileRetrieval(unittest.TestCase):
                 "combined",
                 "combined",
                 "onion",
-                sb_ero_d,
+                sb_ero_comb,
                 radii_err=rads_err,
                 values_err=dens_errs,
                 deg_radii=deg_rads,
@@ -1501,50 +1533,51 @@ class TestProfileRetrieval(unittest.TestCase):
             ),
         )
 
-        # Verify retrieval of both surface-brightness-based and spectral-based density profiles across all quadrants
+        # Verify retrieval of both surface-brightness-based and spectral-based density profiles across individual
+        #  and combined ObsID/instrument modes
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
 
-            # Quadrant (a): (obs, inst) and explicit obs_id=None, inst=None (non-combined real instruments only)
+            # Single ObsID and single instrument: (obs, inst) and explicit obs_id=None, inst=None
             self.assertEqual(
                 src.get_density_profiles(
                     outer_rad, method="onion", obs_id=xmm_obs, inst="pn", psf_corr=False, telescope="xmm"
                 ),
-                dens_xmm_a,
+                dens_xmm_ind,
             )
             self.assertEqual(
                 src.get_density_profiles(
                     outer_rad, method="onion", obs_id=None, inst=None, psf_corr=False, telescope="xmm"
                 ),
-                dens_xmm_a,
+                dens_xmm_ind,
             )
 
-            # Quadrant (b): (obs, "combined")
+            # Single ObsID and combined instruments: (obs, "combined")
             self.assertEqual(
                 src.get_density_profiles(
                     outer_rad, method="onion", obs_id=ero_obs, inst="combined", psf_corr=False, telescope="erass"
                 ),
-                dens_ero_b,
+                dens_ero_comb_inst,
             )
 
-            # Quadrant (c): ("combined", inst)
+            # Combined ObsIDs and single instrument: ("combined", inst)
             self.assertEqual(
                 src.get_density_profiles(
                     outer_rad, method="onion", obs_id="combined", inst="tm1", psf_corr=False, telescope="erass"
                 ),
-                dens_ero_c,
+                dens_ero_comb_obs,
             )
 
-            # Quadrant (d): ("combined", "combined") and default (obs_id="combined", inst="combined")
+            # Combined ObsIDs and combined instruments: ("combined", "combined") and default arguments
             self.assertEqual(
                 src.get_density_profiles(
                     outer_rad, method="onion", obs_id="combined", inst="combined", psf_corr=False, telescope="erass"
                 ),
-                dens_ero_d,
+                dens_ero_comb,
             )
             self.assertEqual(
                 src.get_density_profiles(outer_rad, method="onion", psf_corr=False, telescope="erass"),
-                dens_ero_d,
+                dens_ero_comb,
             )
 
             # Spectral density method
