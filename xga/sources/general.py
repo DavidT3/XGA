@@ -451,8 +451,8 @@ class ExtendedSource(BaseSource):
     def get_1d_brightness_profile(
         self,
         outer_rad: Quantity | str,
-        obs_id: str = "combined",
-        inst: str = "combined",
+        obs_id: str | None = "combined",
+        inst: str | None = "combined",
         central_coord: Quantity | None = None,
         radii: Quantity | None = None,
         *,
@@ -472,8 +472,8 @@ class ExtendedSource(BaseSource):
     def get_1d_brightness_profile(
         self,
         outer_rad: Quantity | str,
-        obs_id: str = "combined",
-        inst: str = "combined",
+        obs_id: str | None = "combined",
+        inst: str | None = "combined",
         central_coord: Quantity | None = None,
         radii: Quantity | None = None,
         lo_en: Quantity | None = None,
@@ -491,8 +491,8 @@ class ExtendedSource(BaseSource):
     def get_1d_brightness_profile(
         self,
         outer_rad: Quantity | str,
-        obs_id: str = "combined",
-        inst: str = "combined",
+        obs_id: str | None = "combined",
+        inst: str | None = "combined",
         central_coord: Quantity | None = None,
         radii: Quantity | None = None,
         lo_en: Quantity | None = None,
@@ -513,10 +513,10 @@ class ExtendedSource(BaseSource):
         either obs_id or inst is set to 'combined'. - Retrieving combined profiles is the default behaviour.
 
         :param Quantity/str outer_rad: The outermost radius of the profile, either as a Quantity or a name (e.g. r500).
-        :param str obs_id: The ObsID used to generate the profile in question, default is None. If this is set to
-            combined then this method will search for profiles based on combined data.
-        :param str inst: The instrument used to generate the profile in question, default is None. If this is set to
-            combined then this method will search for profiles based on combined data.
+        :param str obs_id: The ObsID used to generate the profile in question, default is 'combined'. If this is set to
+            'combined' then this method will search for profiles based on combined data.
+        :param str inst: The instrument used to generate the profile in question, default is 'combined'. If this is set
+            to 'combined' then this method will search for profiles based on combined data.
         :param Quantity central_coord: The central coordinate from which the profile was generated. Default is
             None, which means we shall use the default coordinate of this source.
         :param Quantity radii: Specific radii to check for in the profiles.
@@ -542,12 +542,6 @@ class ExtendedSource(BaseSource):
             outer_rad = self.convert_radius(outer_rad, "deg")
         else:
             raise ValueError("Outer radius may only be a string or an astropy quantity")
-
-        # If both obs_id and inst are left as None, default to searching for a combined-observation,
-        #  combined-instrument profile; otherwise pass the user's obs_id and inst through to get_profiles
-        if obs_id is None and inst is None:
-            obs_id = "combined"
-            inst = "combined"
 
         interim_prods = self.get_profiles(
             "brightness", obs_id, inst, central_coord, radii=radii, lo_en=lo_en, hi_en=hi_en, telescope=telescope

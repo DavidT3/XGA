@@ -1006,8 +1006,8 @@ class GalaxyCluster(ExtendedSource):
         min_sn: float | None = None,
         over_sample: float | None = None,
         set_id: int | None = None,
-        obs_id: str = "combined",
-        inst: str = "combined",
+        obs_id: str | None = "combined",
+        inst: str | None = "combined",
         telescope: str | None = None,
         spec_model: str | None = None,
         spec_fit_conf: str | dict | None = None,
@@ -1086,8 +1086,8 @@ class GalaxyCluster(ExtendedSource):
         min_sn: float | None = None,
         over_sample: float | None = None,
         set_id: int | None = None,
-        obs_id: str = "combined",
-        inst: str = "combined",
+        obs_id: str | None = "combined",
+        inst: str | None = "combined",
         telescope: str | None = None,
         spec_model: str | None = None,
         spec_fit_conf: str | dict | None = None,
@@ -1161,8 +1161,8 @@ class GalaxyCluster(ExtendedSource):
         min_sn: float | None = None,
         over_sample: float | None = None,
         set_id: int | None = None,
-        obs_id: str = "combined",
-        inst: str = "combined",
+        obs_id: str | None = "combined",
+        inst: str | None = "combined",
         telescope: str | None = None,
         spec_model: str | None = None,
         spec_fit_conf: str | dict | None = None,
@@ -1244,8 +1244,8 @@ class GalaxyCluster(ExtendedSource):
         min_sn: float | None = None,
         over_sample: float | None = None,
         set_id: int | None = None,
-        obs_id: str = "combined",
-        inst: str = "combined",
+        obs_id: str | None = "combined",
+        inst: str | None = "combined",
         telescope: str | None = None,
         spec_model: str | None = None,
         spec_fit_conf: str | dict | None = None,
@@ -1260,8 +1260,8 @@ class GalaxyCluster(ExtendedSource):
         min_sn: float | None = None,
         over_sample: float | None = None,
         set_id: int | None = None,
-        obs_id: str = "combined",
-        inst: str = "combined",
+        obs_id: str | None = "combined",
+        inst: str | None = "combined",
         telescope: str | None = None,
         spec_model: str | None = None,
         spec_fit_conf: str | dict | None = None,
@@ -1275,8 +1275,8 @@ class GalaxyCluster(ExtendedSource):
         min_sn: float | None = None,
         over_sample: float | None = None,
         set_id: int | None = None,
-        obs_id: str = "combined",
-        inst: str = "combined",
+        obs_id: str | None = "combined",
+        inst: str | None = "combined",
         telescope: str | None = None,
         spec_model: str | None = None,
         spec_fit_conf: str | dict | None = None,
@@ -1347,8 +1347,8 @@ class GalaxyCluster(ExtendedSource):
         self,
         outer_rad: Quantity | str | None = None,
         method: str | None = None,
-        obs_id: str | None = None,
-        inst: str | None = None,
+        obs_id: str | None = "combined",
+        inst: str | None = "combined",
         central_coord: Quantity | None = None,
         radii: Quantity | None = None,
         pix_step: int = 1,
@@ -1379,9 +1379,9 @@ class GalaxyCluster(ExtendedSource):
             to a surface brightness profile this should be the name of the model, for a profile from annular spectra
             this should be 'spec', and for a profile generated directly from the data of a surface brightness profile
             this should be 'onion'.
-        :param str obs_id: The ObsID used to generate the profile in question, default is None (which will search for
-            profiles generated from combined data).
-        :param str inst: The instrument used to generate the profile in question, default is None (which will
+        :param str obs_id: The ObsID used to generate the profile in question, default is 'combined' (which will search
+            for profiles generated from combined data).
+        :param str inst: The instrument used to generate the profile in question, default is 'combined' (which will
             search for profiles generated from combined data).
         :param Quantity central_coord: The central coordinate of the density profile. Default is None, which means
             we shall use the default coordinate of this source.
@@ -1424,10 +1424,6 @@ class GalaxyCluster(ExtendedSource):
             outer_rad = self.convert_radius(outer_rad, "deg")
         elif outer_rad is not None:
             raise ValueError("Outer radius may only be a string or an astropy quantity")
-
-        if obs_id is None and inst is None:
-            obs_id = "combined"
-            inst = "combined"
 
         if method != "spec":
             interim_prods = self.get_profiles(

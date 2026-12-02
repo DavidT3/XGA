@@ -1094,11 +1094,15 @@ class TestProfileRetrieval(unittest.TestCase):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
 
-            # Quadrant (a)
+            # Quadrant (a), including explicit obs_id=None, inst=None (non-combined real instruments only)
             self.assertEqual(
                 src.get_1d_brightness_profile(
                     outer_rad, obs_id=xmm_obs, inst="pn", lo_en=lo, hi_en=hi, telescope="xmm"
                 ),
+                sb_xmm_a,
+            )
+            self.assertEqual(
+                src.get_1d_brightness_profile(outer_rad, obs_id=None, inst=None, lo_en=lo, hi_en=hi, telescope="xmm"),
                 sb_xmm_a,
             )
 
@@ -1124,7 +1128,7 @@ class TestProfileRetrieval(unittest.TestCase):
                 sb_ero_c,
             )
 
-            # Quadrant (d): ("combined", "combined") and default (obs_id=None, inst=None)
+            # Quadrant (d): ("combined", "combined") and default (obs_id="combined", inst="combined")
             self.assertEqual(
                 src.get_1d_brightness_profile(outer_rad, lo_en=lo, hi_en=hi, telescope="xmm"),
                 sb_xmm_d,
@@ -1439,10 +1443,16 @@ class TestProfileRetrieval(unittest.TestCase):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
 
-            # Quadrant (a): (obs, inst)
+            # Quadrant (a): (obs, inst) and explicit obs_id=None, inst=None (non-combined real instruments only)
             self.assertEqual(
                 src.get_density_profiles(
                     outer_rad, method="onion", obs_id=xmm_obs, inst="pn", psf_corr=False, telescope="xmm"
+                ),
+                dens_xmm_a,
+            )
+            self.assertEqual(
+                src.get_density_profiles(
+                    outer_rad, method="onion", obs_id=None, inst=None, psf_corr=False, telescope="xmm"
                 ),
                 dens_xmm_a,
             )
@@ -1463,7 +1473,7 @@ class TestProfileRetrieval(unittest.TestCase):
                 dens_ero_c,
             )
 
-            # Quadrant (d): ("combined", "combined") and default (obs_id=None, inst=None)
+            # Quadrant (d): ("combined", "combined") and default (obs_id="combined", inst="combined")
             self.assertEqual(
                 src.get_density_profiles(
                     outer_rad, method="onion", obs_id="combined", inst="combined", psf_corr=False, telescope="erass"
