@@ -8,7 +8,8 @@
 name: Run XGA Test Suite
 
 # Trigger tests on pushes to master, on pull request events (including when the 'run-full-tests' label
-#  is added to opt into Tier 2 on a PR), and on manual workflow_dispatch runs
+#  is added to opt into the full backend generation and XSPEC fitting test groups on a PR), and on manual
+#  workflow_dispatch runs
 on:
   push:
     branches:
@@ -21,8 +22,8 @@ on:
       - labeled
   workflow_dispatch:
     inputs:
-      run_tier2:
-        description: "Run Tier 2 heavy backend generation and XSPEC fitting shards"
+      run_backend_generation_tests:
+        description: "Run backend generation, XSPEC fitting, and sourcetools test groups"
         required: false
         default: true
         type: boolean
@@ -48,10 +49,10 @@ env:
   TEST_DATA_TAG: ${{ inputs.test_data_tag || 'test-data-v1' }}
 
 jobs:
-  # Tier 1 runs fast unit, product, retrieval, and model tests against the pre-generated xga_output
+  # Run core unit, product, source, sample, retrieval, and model tests against the pre-generated xga_output
   #  dataset across Python 3.10, 3.12, 3.14, and 3.15 on every push and PR
-  tier1-fast:
-    name: Tier 1 Tests (Python ${{ matrix.python-version }})
+  core-and-product-tests:
+    name: Core and Product Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -125,8 +126,8 @@ jobs:
       # Mount the checked-out repository at /workspace, the release tarballs at /ci-assets, and the S3
       #  calibration directories at /opt/support-data/xmm_ccf and /opt/support-data/erosita_caldb4DR1
       #  inside fornax-hea, create a fresh micromamba Python environment for the matrix Python version,
-      #  extract the test dataset archives, source the unified mission setup script, and run Tier 1 tests
-      - name: Run Tier 1 unit and product tests in Fornax container
+      #  extract the test dataset archives, source the unified mission setup script, and run core and product tests
+      - name: Run core and product tests in Fornax container
         run: |
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/workspace" \
@@ -144,7 +145,7 @@ jobs:
               source tests/ci/fornax_env_setup.sh
               export XGA_CONFIG_DIR=/workspace/tests/test_data/config/
               python -c 'import xga; _ = xga.CENSUS'
-              COVERAGE_FILE=.coverage.tier1.py${{ matrix.python-version }} \
+              COVERAGE_FILE=.coverage.core-and-products.py${{ matrix.python-version }} \
                 coverage run --parallel-mode --source=xga -m unittest -v \
                 tests/test_docs/test_metadata.py \
                 tests/test_utils/test_utils.py \
@@ -166,28 +167,28 @@ jobs:
             "
 
       # Upload the parallel-mode coverage file produced by this Python version for later combination
-      - name: Upload Tier 1 coverage data
+      - name: Upload core and product test coverage data
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-tier1-py${{ matrix.python-version }}
-          path: .coverage.tier1.py${{ matrix.python-version }}*
+          name: coverage-core-and-products-py${{ matrix.python-version }}
+          path: .coverage.core-and-products.py${{ matrix.python-version }}*
           if-no-files-found: ignore
 
-  # Tier 2 shards the heavy SAS, eSASS, XSPEC, and sourcetools generation/fitting tests across 6 parallel
-  #  runners so each shard finishes well under GitHub Actions' 6-hour per-job timeout.
+  # Run the SAS, eSASS, XSPEC, and sourcetools generation/fitting test groups across 6 parallel
+  #  runners so each test group finishes well under GitHub Actions' 6-hour per-job timeout.
   #  Runs automatically on pushes to master, on workflow_dispatch, or on PRs labeled 'run-full-tests'
-  tier2-backend:
-    name: Tier 2 Backend Shard (${{ matrix.shard.name }})
+  backend-generation-and-fitting:
+    name: Backend Generation and Fitting (${{ matrix.test-group.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 350
     if: >-
       github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' && inputs.run_tier2 != false) ||
+      (github.event_name == 'workflow_dispatch' && inputs.run_backend_generation_tests != false) ||
       (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-full-tests'))
     strategy:
       fail-fast: false
       matrix:
-        shard:
+        test-group:
           - name: sas-phot-lc
             tests: "tests/test_generate/test_sas_phot.py tests/test_generate/test_sas_lightcurve.py"
             needs_xspec_data: false
@@ -264,10 +265,10 @@ jobs:
       - name: Pull NASA Fornax HEA container image
         run: docker pull "${FORNAX_IMAGE}"
 
-      # Run the shard inside fornax-hea. For shards that execute XSPEC fits (needs_xspec_data == true),
+      # Run the test group inside fornax-hea. For test groups that execute XSPEC fits (needs_xspec_data == true),
       #  we also install xspec-data into /opt/envs/heasoft because fornax-hea strips spectral/modelData
       #  (APEC emissivity tables, etc.) from the image to save space
-      - name: Run Tier 2 backend shard (${{ matrix.shard.name }}) in Fornax container
+      - name: Run backend generation and fitting (${{ matrix.test-group.name }}) in Fornax container
         run: |
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/workspace" \
@@ -277,7 +278,7 @@ jobs:
             -w /workspace \
             "${FORNAX_IMAGE}" \
             bash -eo pipefail -c "
-              if [ '${{ matrix.shard.needs_xspec_data }}' = 'true' ]; then
+              if [ '${{ matrix.test-group.needs_xspec_data }}' = 'true' ]; then
                 micromamba install -y -n heasoft --no-deps --relocate-prefix \
                   -c https://heasarc.gsfc.nasa.gov/FTP/software/conda/ -c conda-forge \
                   xspec-data=6.36.*
@@ -296,25 +297,25 @@ jobs:
               source tests/ci/fornax_env_setup.sh
               export XGA_CONFIG_DIR=/workspace/tests/test_data/config/
               python -c 'import xga; _ = xga.CENSUS'
-              COVERAGE_FILE=.coverage.tier2.${{ matrix.shard.name }} \
+              COVERAGE_FILE=.coverage.backend.${{ matrix.test-group.name }} \
                 coverage run --parallel-mode --source=xga -m unittest -v \
-                ${{ matrix.shard.tests }}
+                ${{ matrix.test-group.tests }}
             "
 
-      - name: Upload Tier 2 shard coverage data
+      - name: Upload backend test group coverage data
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-tier2-${{ matrix.shard.name }}
-          path: .coverage.tier2.${{ matrix.shard.name }}*
+          name: coverage-backend-${{ matrix.test-group.name }}
+          path: .coverage.backend.${{ matrix.test-group.name }}*
           if-no-files-found: ignore
 
-  # Download all parallel-mode .coverage.* artifacts produced by Tier 1 and Tier 2 shards,
+  # Download all parallel-mode .coverage.* artifacts produced by the core and backend test jobs,
   #  combine them into a single coverage database, print a summary report, and export coverage.xml
   coverage-report:
     name: Combine Coverage Reports
     runs-on: ubuntu-latest
-    needs: [tier1-fast, tier2-backend]
-    if: always() && (needs.tier1-fast.result == 'success' || needs.tier2-backend.result == 'success')
+    needs: [core-and-product-tests, backend-generation-and-fitting]
+    if: always() && (needs.core-and-product-tests.result == 'success' || needs.backend-generation-and-fitting.result == 'success')
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
