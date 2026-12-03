@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/2/26, 10:29 AM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/3/26, 8:54 AM. Copyright (c) The Contributors.
 """Shared test fixtures, paths, and factory functions for the XGA test suite."""
 
 import os
@@ -12,18 +12,14 @@ from xga import OUTPUT
 from xga.samples import ClusterSample
 from xga.sources import GalaxyCluster
 
+# We explicitly import these with an alias to stop ruff getting mad that they aren't used in this file
 from .source_info import (
     EXPECTED_ERO_OBS as EXPECTED_ERO_OBS,
 )
 from .source_info import (
     EXPECTED_XMM_OBS as EXPECTED_XMM_OBS,
 )
-from .source_info import (
-    SRC_INFO as SRC_INFO,
-)
-from .source_info import (
-    SUPP_SRC_INFO as SUPP_SRC_INFO,
-)
+from .source_info import SRC_INFO, SUPP_SRC_INFO
 
 MISC_OUTPUT_TESTS = os.path.join(OUTPUT, "test_figures")
 os.makedirs(MISC_OUTPUT_TESTS, exist_ok=True)
