@@ -210,3 +210,12 @@ omit = [
     "exceptions.py", # The exceptions file doesn't need coverage information.
     "xga/files/parse_xselect_mdb.py",
 ]
+
+# Map container paths (/workspace/xga) and runner checkout paths back to the local xga/ directory
+#  so 'coverage combine' in the coverage-report GitHub Actions job can merge .coverage.* files
+#  generated inside the Fornax Docker container
+[tool.coverage.paths]
+source = [
+    "xga/",
+    "/workspace/xga/",
+]
