@@ -9,95 +9,75 @@
 export ENV_DIR="${ENV_DIR:-/opt/envs}"
 export SUPPORT_DATA_DIR="${SUPPORT_DATA_DIR:-/opt/support-data}"
 
-# In the fornax-hea image, mission support data (such as heasoft/refdata and xmmsas/lib/data)
-#  is stored under /shared-storage/support-data and expected to be symlinked from /opt/support-data.
+# In the fornax-hea image, mission support data (such as heasoft-6.36/refdata and xmmsas-22.1.0/data)
+#  is stored under /shared-storage/support-data and symlinked from /opt/support-data.
 #  We ensure that symlink exists before sourcing any mission initialization scripts
 if [ ! -e "$SUPPORT_DATA_DIR" ] && [ -d "/shared-storage/support-data" ]; then
     ln -sfn /shared-storage/support-data "$SUPPORT_DATA_DIR"
 fi
 
-# Record the bin directory of the currently active test Python environment before sourcing
-#  HEASoft or SAS initialization scripts, because both headas-init.sh and setsas.sh prepend
+# Record the bin directory of the currently active test Python environment and its CONDA_PREFIX
+#  before sourcing the mission activation scripts, because headas-init.sh and setsas.sh prepend
 #  their own mission conda bin directories to PATH and would otherwise shadow our test Python
 _XGA_TEST_PYTHON_BIN=""
 if command -v python >/dev/null 2>&1; then
     _XGA_TEST_PYTHON_BIN="$(dirname "$(command -v python)")"
 fi
+_XGA_PREV_CONDA_PREFIX="${CONDA_PREFIX:-}"
 
-# 1. HEASoft / XSPEC
-# Point HEADAS at the HEASoft installation inside the heasoft environment and run headas-init.sh
-#  so XSPEC and FTOOLS binaries, libraries, and parameter files are configured
-export HEADAS="${HEADAS:-$ENV_DIR/heasoft/heasoft}"
-if [ -f "$HEADAS/headas-init.sh" ]; then
+# 1. Shared library path for eSASS, SAS, and HEASoft
+# Seed LD_LIBRARY_PATH with the esass4dr1 conda library directory before sourcing sas-general_activate.sh;
+#  sas-general_activate.sh appends /opt/envs/sas/lib and /opt/envs/heasoft/lib to LD_LIBRARY_PATH prior to
+#  invoking headas-init.sh and setsas.sh (which runs sasversion and requires libXext.so.6 from /opt/envs/sas/lib)
+export LD_LIBRARY_PATH="$ENV_DIR/esass4dr1/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# 2. HEASoft / XSPEC and XMM-Newton SAS
+# Source the sas environment's conda activation script built by fornax-images (env-sas/build-sas.sh),
+#  which sets SAS_PERL, SAS_PYTHON, LD_LIBRARY_PATH, HEADAS (and sources headas-init.sh), SAS_DIR
+#  (and sources setsas.sh), and SAS_CCFPATH
+if [ -f "$ENV_DIR/sas/etc/conda/activate.d/sas-general_activate.sh" ]; then
     # shellcheck disable=SC1091
-    source "$HEADAS/headas-init.sh"
+    source "$ENV_DIR/sas/etc/conda/activate.d/sas-general_activate.sh"
 fi
 
-# Redirect interactive FTOOLS parameter prompts to /dev/null so tools never hang waiting for stdin in CI
-export HEADASPROMPT=/dev/null
-
-# Give this shell its own writable PFILES directory in /tmp alongside the system syspfiles directory
-#  so concurrent FTOOLS/XSPEC calls do not collide on a shared parameter file directory
-_XGA_PFILES_DIR="${XGA_PFILES_DIR:-/tmp/xga_pfiles_$$}"
-mkdir -p "$_XGA_PFILES_DIR"
-export PFILES="$_XGA_PFILES_DIR;$HEADAS/syspfiles"
-
-# 2. XMM-Newton SAS
-# SAS tasks invoke perl and python scripts internally; point SAS_PERL at the container's system perl
-#  and SAS_PYTHON at the Python interpreter inside the sas environment (where xmmpysas is installed)
-export SAS_PERL="${SAS_PERL:-/usr/bin/perl}"
-export SAS_PYTHON="${SAS_PYTHON:-$ENV_DIR/sas/bin/python}"
-
-# Locate the xmmsas_* installation directory inside /opt/envs/sas if SAS_DIR is not already set
-if [ -z "${SAS_DIR:-}" ]; then
-    for _sas_candidate in "$ENV_DIR"/sas/xmmsas_*; do
-        if [ -d "$_sas_candidate" ]; then
-            export SAS_DIR="$_sas_candidate"
-            break
-        fi
-    done
-    unset _sas_candidate
-fi
-
-# Source setsas.sh to configure SAS_PATH and add the SAS binary directories to PATH
-if [ -n "${SAS_DIR:-}" ] && [ -f "$SAS_DIR/setsas.sh" ]; then
-    # shellcheck disable=SC1091
-    source "$SAS_DIR/setsas.sh" >/dev/null 2>&1
-fi
-
-# Point SAS_CCFPATH at the mounted XMM-Newton CCF directory (bound from s3://nasa-heasarc/xmm/data/CCF),
-#  and set standard SAS verbosity and warning suppression levels
-export SAS_CCFPATH="${SAS_CCFPATH:-$SUPPORT_DATA_DIR/xmm_ccf}"
+# Set standard SAS verbosity and warning suppression levels for automated test execution
 export SAS_VERBOSITY="${SAS_VERBOSITY:-3}"
 export SAS_SUPPRESS_WARNING="${SAS_SUPPRESS_WARNING:-3}"
 
-# 3. eROSITA eSASS (eSASS4DR1)
-# Instead of sourcing eSASS's setup.sh (which re-initializes its own HEASoft), we add the eSASS4DR1
-#  bin directory directly to PATH. Note that in fornax-hea, /opt/envs/esass4dr1/heasoft is already
-#  symlinked to /opt/envs/heasoft/heasoft, and xga/utils.py checks that 'which evtool' contains 'ESASS4DR1'
-export eSASS4DR1="${eSASS4DR1:-$ENV_DIR/esass4dr1/eSASS4DR1}"
-if [ -d "$eSASS4DR1/bin" ]; then
-    export PATH="$eSASS4DR1/bin:$PATH"
-fi
-
-# 4. Shared libraries from the mission conda prefixes
-# Both SAS and eSASS compiled binaries dynamically link against shared libraries (such as libfftw3,
-#  libcfitsio, libgfortran, and healpix_cxx) installed in /opt/envs/{esass4dr1,sas,heasoft}/lib
-export LD_LIBRARY_PATH="$ENV_DIR/esass4dr1/lib:$ENV_DIR/sas/lib:$ENV_DIR/heasoft/lib:${LD_LIBRARY_PATH:-}"
-
-# 5. Calibration Database (eROSITA DR1 CalDB)
-# Point CALDB at the mounted eROSITA DR1 CalDB directory (bound from s3://nasa-heasarc/caldb/data/SRG/caldb4DR1)
-#  and configure CALDBCONFIG, CALDBALIAS, and SASS_CALVERS (which eSASS tasks require to locate calibration index files)
-export CALDB="${CALDB:-$SUPPORT_DATA_DIR/erosita_caldb4DR1}"
-export CALDBCONFIG="$CALDB/software/tools/caldb.config"
-export CALDBALIAS="$CALDB/software/tools/alias_config.fits"
-export SASS_CALVERS="$CALDB/data/erosita/calvers.indx"
-if [ -f "$CALDB/software/tools/caldbinit.sh" ]; then
+# 3. eROSITA eSASS (eSASS4DR1) and CalDB
+# Source the esass4dr1 environment's conda activation script built by fornax-images (env-esass/build-esass4dr1.sh),
+#  which sets CALDB, CALDBCONFIG, CALDBALIAS, SASS_CALVERS, and ESASS_DIR, and sources
+#  $ESASS_DIR/bin/esass-init.sh (adding $ESASS_DIR/bin to PATH and $SASS_PAR to PFILES).
+#  Because post_heasoft_esass_activate.sh references $CONDA_PREFIX to locate eSASS4DR1/eSASS,
+#  we temporarily set CONDA_PREFIX to $ENV_DIR/esass4dr1 and restore it immediately afterwards
+if [ -f "$ENV_DIR/esass4dr1/etc/conda/activate.d/post_heasoft_esass_activate.sh" ]; then
+    export CONDA_PREFIX="$ENV_DIR/esass4dr1"
     # shellcheck disable=SC1091
-    source "$CALDB/software/tools/caldbinit.sh"
+    source "$ENV_DIR/esass4dr1/etc/conda/activate.d/post_heasoft_esass_activate.sh"
+    if [ -n "$_XGA_PREV_CONDA_PREFIX" ]; then
+        export CONDA_PREFIX="$_XGA_PREV_CONDA_PREFIX"
+    else
+        unset CONDA_PREFIX
+    fi
+fi
+unset _XGA_PREV_CONDA_PREFIX
+
+# 4. Non-interactive FTOOLS prompts and isolated writable PFILES directory
+# Redirect interactive FTOOLS parameter prompts to /dev/null so tools never hang waiting for stdin in CI
+export HEADASPROMPT=/dev/null
+
+# Give this shell its own writable PFILES directory in /tmp while preserving the read-only system
+#  parameter directories ($HEADAS/syspfiles and $SASS_PAR) after the ';' separator so concurrent
+#  FTOOLS, XSPEC, and eSASS calls do not collide on a shared ~/pfiles directory
+_XGA_PFILES_DIR="${XGA_PFILES_DIR:-/tmp/xga_pfiles_$$}"
+mkdir -p "$_XGA_PFILES_DIR"
+if [[ "${PFILES:-}" == *";"* ]]; then
+    export PFILES="$_XGA_PFILES_DIR;${PFILES#*;}"
+else
+    export PFILES="$_XGA_PFILES_DIR;$HEADAS/syspfiles"
 fi
 
-# 6. Restore the test Python environment and clean PYTHONPATH
+# 5. Restore the test Python environment and clean PYTHONPATH
 # Prepend our saved test Python environment bin directory back to the front of PATH so 'python', 'pip',
 #  and 'coverage' resolve to the XGA test environment rather than /opt/envs/sas/bin or /opt/envs/heasoft/bin
 if [ -n "$_XGA_TEST_PYTHON_BIN" ]; then
