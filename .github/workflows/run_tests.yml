@@ -117,7 +117,8 @@ jobs:
       - name: Mount public nasa-heasarc S3 bucket for mission calibration files
         run: |
           wget -q https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.deb -O /tmp/mount-s3.deb
-          sudo dpkg -i /tmp/mount-s3.deb
+          sudo apt-get update
+          sudo apt-get install -y /tmp/mount-s3.deb
           rm -f /tmp/mount-s3.deb
           sudo sed -i 's/#user_allow_other/user_allow_other/' /etc/fuse.conf
           mkdir -p /tmp/nasa-heasarc /tmp/s3-cache
@@ -255,7 +256,8 @@ jobs:
       - name: Mount public nasa-heasarc S3 bucket for mission calibration files
         run: |
           wget -q https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.deb -O /tmp/mount-s3.deb
-          sudo dpkg -i /tmp/mount-s3.deb
+          sudo apt-get update
+          sudo apt-get install -y /tmp/mount-s3.deb
           rm -f /tmp/mount-s3.deb
           sudo sed -i 's/#user_allow_other/user_allow_other/' /etc/fuse.conf
           mkdir -p /tmp/nasa-heasarc /tmp/s3-cache
