@@ -7,21 +7,26 @@
 
 name: Run XGA Test Suite
 
-# Trigger tests on pushes to master, on pull request events (including when the 'run-full-tests' label
-#  is added to opt into the full backend generation and XSPEC fitting test groups on a PR), and on manual
-#  workflow_dispatch runs
+# While the CI test pipeline is being dialed in, automatic push and PR-sync triggers are commented out
+#  so tests only run manually via workflow_dispatch or when one of the test-trigger labels
+#  ('run-all-tests', 'run-core-tests', 'run-backend-tests') is added to a pull request
 on:
-  push:
-    branches:
-      - master
+  # push:
+  #   branches:
+  #     - master
   pull_request:
     types:
-      - opened
-      - synchronize
-      - reopened
+      # - opened
+      # - synchronize
+      # - reopened
       - labeled
   workflow_dispatch:
     inputs:
+      run_core_tests:
+        description: "Run core unit, product, source, sample, and model tests"
+        required: false
+        default: true
+        type: boolean
       run_backend_generation_tests:
         description: "Run backend generation, XSPEC fitting, and sourcetools test groups"
         required: false
@@ -50,11 +55,18 @@ env:
 
 jobs:
   # Run core unit, product, source, sample, retrieval, and model tests against the pre-generated xga_output
-  #  dataset across Python 3.10, 3.12, 3.14, and 3.15 on every push and PR
+  #  dataset across Python 3.10, 3.12, 3.14, and 3.15.
+  #  Triggered manually via workflow_dispatch or by adding 'run-all-tests' or 'run-core-tests' to a PR
+  #  (once automatic triggers are restored, also add: github.event_name == 'push' ||
+  #  (github.event_name == 'pull_request' && github.event.action != 'labeled'))
   core-and-product-tests:
     name: Core and Product Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.run_core_tests != false) ||
+      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+       (github.event.label.name == 'run-all-tests' || github.event.label.name == 'run-core-tests'))
     strategy:
       fail-fast: false
       matrix:
@@ -170,15 +182,16 @@ jobs:
 
   # Run the SAS, eSASS, XSPEC, and sourcetools generation/fitting test groups across 6 parallel
   #  runners so each test group finishes well under GitHub Actions' 6-hour per-job timeout.
-  #  Runs automatically on pushes to master, on workflow_dispatch, or on PRs labeled 'run-full-tests'
+  #  Triggered manually via workflow_dispatch or by adding 'run-all-tests' or 'run-backend-tests' to a PR
+  #  (once automatic triggers are restored, also add: github.event_name == 'push' ||)
   backend-generation-and-fitting:
     name: Backend Generation and Fitting (${{ matrix.test-group.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 350
     if: >-
-      github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' && inputs.run_backend_generation_tests != false) ||
-      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-full-tests'))
+      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+       (github.event.label.name == 'run-all-tests' || github.event.label.name == 'run-backend-tests'))
     strategy:
       fail-fast: false
       matrix:
