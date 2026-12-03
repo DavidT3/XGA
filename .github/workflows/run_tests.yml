@@ -154,7 +154,7 @@ jobs:
             "${FORNAX_IMAGE}" \
             bash -eo pipefail -c "
               git config --global --add safe.directory /workspace
-              micromamba create -y -n xga-test -c conda-forge python=${{ matrix.python-version }} pip coverage fitsio pyabel
+              micromamba create -y -n xga-test -c conda-forge python=${{ matrix.python-version }} pip coverage tomli fitsio pyabel
               eval \"\$(micromamba shell hook --shell bash)\"
               micromamba activate xga-test
               python -m pip install --no-cache-dir -e .
