@@ -61,3 +61,50 @@ Then, run the following `genbadge` command:
 ```
 genbadge coverage -i coverage.xml --output-file tests/coverage_badge.svg
 ```
+
+## Packaging and uploading test data for GitHub Actions
+
+The GitHub Actions test workflow (`run_tests.yml`) downloads compressed test and calibration archives from a non-version GitHub Release (by default `test-data-v1`). The `tests/ci/manage_test_assets.py` script packages a slimmed subset of `tests/test_data/` and the required mission calibration files into four `.tar.gz` archives:
+
+* `xga-test-daxa-output.tar.gz`: Minimal processed DAXA observation files (`*finalevents.fits`, `*cleanevents.fits`, attitude/aspect/badpix/mask files, `ccf.cif`, `*SUM.SAS`, Chandra images/exposure maps) and census/blacklist CSVs required by `tests/test_data/config/xga.cfg`.
+* `xga-test-xga-output.tar.gz`: Pre-generated XGA products and XSPEC fit outputs under `tests/test_data/xga_output/` (excluding `tempdir_*` directories).
+* `xga-test-xmm-ccf.tar.gz`: Only the specific XMM-Newton `.CCF` calibration files referenced by the `ccf.cif` files in `tests/test_data/`.
+* `xga-test-erosita-caldb.tar.gz`: The eROSITA DR1 Calibration Database (`erosita_caldb4DR1`).
+
+### 1. Package the archives locally
+
+From the root of the repository, run `tests/ci/manage_test_assets.py package`, passing your local `SAS_CCFPATH` and eROSITA DR1 CalDB directories:
+
+```bash
+python tests/ci/manage_test_assets.py package \
+  --repo-root . \
+  --output-dir dist/test-assets \
+  --xmm-ccf-dir /path/to/local/xmm_ccf \
+  --erosita-caldb-dir /path/to/local/erosita_caldb4DR1
+```
+
+If you only need to repackage the DAXA and XGA test data without rebuilding the calibration archives, omit `--xmm-ccf-dir` and `--erosita-caldb-dir`.
+
+### 2. Upload the archives to a GitHub Release
+
+To create the `test-data-v1` release for the first time and upload all generated archives:
+
+```bash
+gh release create test-data-v1 dist/test-assets/xga-test-*.tar.gz \
+  --title "XGA CI Test and Calibration Data (v1)" \
+  --notes "Test dataset and mission calibration archives for GitHub Actions CI."
+```
+
+To overwrite one or more archives on an existing release in place:
+
+```bash
+gh release upload test-data-v1 dist/test-assets/xga-test-*.tar.gz --clobber
+```
+
+To delete a test-data release and its remote tag completely:
+
+```bash
+gh release delete test-data-v1 --cleanup-tag --yes
+```
+
+Note that GitHub Actions caches the downloaded release assets under the key `xga-release-assets-<TEST_DATA_TAG>`. If you overwrite files on an existing tag with `--clobber`, either delete the cached entry in the repository's **Actions -> Caches** page or create a new tag (e.g. `test-data-v2`) and update `TEST_DATA_TAG` in `.github/workflows/run_tests.yml`.
