@@ -24,7 +24,7 @@ if command -v python >/dev/null 2>&1; then
     _XGA_TEST_PYTHON_BIN="$(dirname "$(command -v python)")"
 fi
 
-# 1. HEASoft / XSPEC (6.36)
+# 1. HEASoft / XSPEC
 # Point HEADAS at the HEASoft installation inside the heasoft environment and run headas-init.sh
 #  so XSPEC and FTOOLS binaries, libraries, and parameter files are configured
 export HEADAS="${HEADAS:-$ENV_DIR/heasoft/heasoft}"
@@ -42,7 +42,7 @@ _XGA_PFILES_DIR="${XGA_PFILES_DIR:-/tmp/xga_pfiles_$$}"
 mkdir -p "$_XGA_PFILES_DIR"
 export PFILES="$_XGA_PFILES_DIR;$HEADAS/syspfiles"
 
-# 2. XMM-Newton SAS (22.1.0)
+# 2. XMM-Newton SAS
 # SAS tasks invoke perl and python scripts internally; point SAS_PERL at the container's system perl
 #  and SAS_PYTHON at the Python interpreter inside the sas environment (where xmmpysas is installed)
 export SAS_PERL="${SAS_PERL:-/usr/bin/perl}"
