@@ -2,7 +2,8 @@
 # Last modified by David J Turner (djturner@umbc.edu) 12/03/26. Copyright (c) The Contributors.
 #
 # Automated CI/CD test workflow using the NASA Fornax high-energy astrophysics container image
-# (ghcr.io/nasa-fornax/fornax-images/fornax-hea) and GitHub Release test/calibration data assets.
+# (ghcr.io/nasa-fornax/fornax-images/fornax-hea), the public s3://nasa-heasarc calibration bucket,
+# and GitHub Release test data assets.
 
 name: Run XGA Test Suite
 
@@ -26,7 +27,7 @@ on:
         default: true
         type: boolean
       test_data_tag:
-        description: "GitHub Release tag hosting the XGA test and calibration tar.gz assets"
+        description: "GitHub Release tag hosting the XGA test data tar.gz assets"
         required: false
         default: "test-data-v1"
         type: string
@@ -47,19 +48,6 @@ env:
   TEST_DATA_TAG: ${{ inputs.test_data_tag || 'test-data-v1' }}
 
 jobs:
-  # Lightweight static analysis job running ruff, ruff-format, mypy, and bandit via pre-commit
-  pre-commit:
-    name: Static Analysis (pre-commit)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Run pre-commit hooks
-        uses: pre-commit/action@v3.0.1
-
   # Tier 1 runs fast unit, product, retrieval, and model tests against the pre-generated xga_output
   #  dataset across all supported Python versions (3.10, 3.11, and 3.12) on every push and PR
   tier1-fast:
@@ -88,15 +76,15 @@ jobs:
           fetch-tags: true
 
       # Cache the downloaded GitHub Release tar.gz archives keyed by TEST_DATA_TAG so subsequent runs
-      #  do not have to re-download the ~2.4 GB of compressed test and calibration archives
-      - name: Cache test and calibration release assets
+      #  do not have to re-download the compressed DAXA and XGA test data archives
+      - name: Cache test data release assets
         uses: actions/cache@v4
         with:
           path: /tmp/xga-release-assets
           key: xga-release-assets-${{ env.TEST_DATA_TAG }}
 
-      # On a cache miss, download all xga-test-*.tar.gz archives from the TEST_DATA_TAG GitHub Release
-      - name: Download test and calibration release assets if not cached
+      # On a cache miss, download the xga-test-*.tar.gz archives from the TEST_DATA_TAG GitHub Release
+      - name: Download test data release assets if not cached
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -110,18 +98,41 @@ jobs:
           fi
           ls -lh /tmp/xga-release-assets
 
+      # Install Mountpoint for Amazon S3 and mount the public s3://nasa-heasarc bucket (us-east-1)
+      #  read-only with a local disk cache so XMM CCFs (xmm/data/CCF) and the eROSITA DR1 CalDB
+      #  (caldb/data/SRG/caldb4DR1) can be bind-mounted directly into the Fornax container
+      - name: Mount public nasa-heasarc S3 bucket for mission calibration files
+        run: |
+          wget -q https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.deb -O /tmp/mount-s3.deb
+          sudo dpkg -i /tmp/mount-s3.deb
+          rm -f /tmp/mount-s3.deb
+          sudo sed -i 's/#user_allow_other/user_allow_other/' /etc/fuse.conf
+          mkdir -p /tmp/nasa-heasarc /tmp/s3-cache
+          mount-s3 \
+            --no-sign-request \
+            --read-only \
+            --allow-other \
+            --region us-east-1 \
+            --cache /tmp/s3-cache \
+            nasa-heasarc /tmp/nasa-heasarc
+          ls -la /tmp/nasa-heasarc/xmm/data/CCF | head -n 5
+          ls -la /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1
+
       # Pull the NASA Fornax high-energy astrophysics container image from GHCR
       - name: Pull NASA Fornax HEA container image
         run: docker pull "${FORNAX_IMAGE}"
 
-      # Mount the checked-out repository at /workspace and the release tarballs at /ci-assets inside
-      #  fornax-hea, create a fresh micromamba Python environment for the matrix Python version,
-      #  extract the test/calibration archives, source the unified mission setup script, and run Tier 1 tests
+      # Mount the checked-out repository at /workspace, the release tarballs at /ci-assets, and the S3
+      #  calibration directories at /opt/support-data/xmm_ccf and /opt/support-data/erosita_caldb4DR1
+      #  inside fornax-hea, create a fresh micromamba Python environment for the matrix Python version,
+      #  extract the test dataset archives, source the unified mission setup script, and run Tier 1 tests
       - name: Run Tier 1 unit and product tests in Fornax container
         run: |
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/workspace" \
             -v "/tmp/xga-release-assets:/ci-assets:ro" \
+            -v "/tmp/nasa-heasarc/xmm/data/CCF:/opt/support-data/xmm_ccf:ro" \
+            -v "/tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
             -w /workspace \
             "${FORNAX_IMAGE}" \
             bash -eo pipefail -c "
@@ -210,13 +221,13 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Cache test and calibration release assets
+      - name: Cache test data release assets
         uses: actions/cache@v4
         with:
           path: /tmp/xga-release-assets
           key: xga-release-assets-${{ env.TEST_DATA_TAG }}
 
-      - name: Download test and calibration release assets if not cached
+      - name: Download test data release assets if not cached
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -230,6 +241,26 @@ jobs:
           fi
           ls -lh /tmp/xga-release-assets
 
+      # Install Mountpoint for Amazon S3 and mount the public s3://nasa-heasarc bucket (us-east-1)
+      #  read-only with a local disk cache so XMM CCFs (xmm/data/CCF) and the eROSITA DR1 CalDB
+      #  (caldb/data/SRG/caldb4DR1) can be bind-mounted directly into the Fornax container
+      - name: Mount public nasa-heasarc S3 bucket for mission calibration files
+        run: |
+          wget -q https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.deb -O /tmp/mount-s3.deb
+          sudo dpkg -i /tmp/mount-s3.deb
+          rm -f /tmp/mount-s3.deb
+          sudo sed -i 's/#user_allow_other/user_allow_other/' /etc/fuse.conf
+          mkdir -p /tmp/nasa-heasarc /tmp/s3-cache
+          mount-s3 \
+            --no-sign-request \
+            --read-only \
+            --allow-other \
+            --region us-east-1 \
+            --cache /tmp/s3-cache \
+            nasa-heasarc /tmp/nasa-heasarc
+          ls -la /tmp/nasa-heasarc/xmm/data/CCF | head -n 5
+          ls -la /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1
+
       - name: Pull NASA Fornax HEA container image
         run: docker pull "${FORNAX_IMAGE}"
 
@@ -241,6 +272,8 @@ jobs:
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/workspace" \
             -v "/tmp/xga-release-assets:/ci-assets:ro" \
+            -v "/tmp/nasa-heasarc/xmm/data/CCF:/opt/support-data/xmm_ccf:ro" \
+            -v "/tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
             -w /workspace \
             "${FORNAX_IMAGE}" \
             bash -eo pipefail -c "

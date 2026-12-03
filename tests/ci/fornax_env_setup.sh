@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
+#
 # This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-# Last modified by David J Turner (djturner@umbc.edu) 12/03/26. Copyright (c) The Contributors.
+# Last modified by David J Turner (djturner@umbc.edu) 12/3/26, 10:51 AM. Copyright (c) The Contributors.
 #
-# Unified multi-mission environment initialization script for running XGA tests inside the
-# NASA Fornax container image (ghcr.io/nasa-fornax/fornax-images/fornax-hea).
-#
-# Usage (after activating the target Python environment for XGA):
-#   source tests/ci/fornax_env_setup.sh
 
 # Default locations inside the fornax-hea container for the mission conda environments
 #  (/opt/envs/{heasoft,sas,esass4dr1,ciao}) and shared support data (/opt/support-data)
@@ -69,7 +65,7 @@ if [ -n "${SAS_DIR:-}" ] && [ -f "$SAS_DIR/setsas.sh" ]; then
     source "$SAS_DIR/setsas.sh" >/dev/null 2>&1
 fi
 
-# Point SAS_CCFPATH at the directory where manage_test_assets.py extracted the required .CCF calibration files,
+# Point SAS_CCFPATH at the mounted XMM-Newton CCF directory (bound from s3://nasa-heasarc/xmm/data/CCF),
 #  and set standard SAS verbosity and warning suppression levels
 export SAS_CCFPATH="${SAS_CCFPATH:-$SUPPORT_DATA_DIR/xmm_ccf}"
 export SAS_VERBOSITY="${SAS_VERBOSITY:-3}"
@@ -90,8 +86,8 @@ fi
 export LD_LIBRARY_PATH="$ENV_DIR/esass4dr1/lib:$ENV_DIR/sas/lib:$ENV_DIR/heasoft/lib:${LD_LIBRARY_PATH:-}"
 
 # 5. Calibration Database (eROSITA DR1 CalDB)
-# Point CALDB at the extracted eROSITA DR1 CalDB directory and configure CALDBCONFIG, CALDBALIAS,
-#  and SASS_CALVERS (which eSASS tasks require to locate calibration index files)
+# Point CALDB at the mounted eROSITA DR1 CalDB directory (bound from s3://nasa-heasarc/caldb/data/SRG/caldb4DR1)
+#  and configure CALDBCONFIG, CALDBALIAS, and SASS_CALVERS (which eSASS tasks require to locate calibration index files)
 export CALDB="${CALDB:-$SUPPORT_DATA_DIR/erosita_caldb4DR1}"
 export CALDBCONFIG="$CALDB/software/tools/caldb.config"
 export CALDBALIAS="$CALDB/software/tools/alias_config.fits"
