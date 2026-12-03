@@ -1,11 +1,13 @@
 # This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-# Last modified by David J Turner (djturner@umbc.edu) 12/02/26. Copyright (c) The Contributors.
+# Last modified by David J Turner (djturner@umbc.edu) 12/03/26. Copyright (c) The Contributors.
 #
 # Automated CI/CD test workflow using the NASA Fornax high-energy astrophysics container image
 # (ghcr.io/nasa-fornax/fornax-images/fornax-hea) and GitHub Release test/calibration data assets.
 
 name: Run XGA Test Suite
 
+# Trigger tests on pushes to master, on pull request events (including when the 'run-full-tests' label
+#  is added to opt into Tier 2 on a PR), and on manual workflow_dispatch runs
 on:
   push:
     branches:
@@ -34,15 +36,18 @@ on:
         default: "dev-addeROSITAeSASSBuildScript"
         type: string
 
+# Cancel any in-progress test workflow run on the same branch/PR when a newer commit is pushed
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Default container image and GitHub Release tag used across all test jobs unless overridden via workflow_dispatch
 env:
   FORNAX_IMAGE: ghcr.io/nasa-fornax/fornax-images/fornax-hea:${{ inputs.fornax_image_tag || 'dev-addeROSITAeSASSBuildScript' }}
   TEST_DATA_TAG: ${{ inputs.test_data_tag || 'test-data-v1' }}
 
 jobs:
+  # Lightweight static analysis job running ruff, ruff-format, mypy, and bandit via pre-commit
   pre-commit:
     name: Static Analysis (pre-commit)
     runs-on: ubuntu-latest
@@ -55,6 +60,8 @@ jobs:
       - name: Run pre-commit hooks
         uses: pre-commit/action@v3.0.1
 
+  # Tier 1 runs fast unit, product, retrieval, and model tests against the pre-generated xga_output
+  #  dataset across all supported Python versions (3.10, 3.11, and 3.12) on every push and PR
   tier1-fast:
     name: Tier 1 Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
@@ -64,6 +71,8 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
     steps:
+      # Remove large pre-installed SDKs on ubuntu-latest (Dotnet, Android, CodeQL, Boost) to free
+      #  ~30 GB of runner disk space before pulling the multi-mission Fornax container image and test data
       - name: Free runner disk space
         run: |
           sudo rm -rf /usr/share/dotnet
@@ -72,17 +81,21 @@ jobs:
           sudo rm -rf /usr/local/share/boost
           df -h
 
+      # Full git history and tags are fetched so setuptools-scm can compute the package version cleanly
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           fetch-tags: true
 
+      # Cache the downloaded GitHub Release tar.gz archives keyed by TEST_DATA_TAG so subsequent runs
+      #  do not have to re-download the ~2.4 GB of compressed test and calibration archives
       - name: Cache test and calibration release assets
         uses: actions/cache@v4
         with:
           path: /tmp/xga-release-assets
           key: xga-release-assets-${{ env.TEST_DATA_TAG }}
 
+      # On a cache miss, download all xga-test-*.tar.gz archives from the TEST_DATA_TAG GitHub Release
       - name: Download test and calibration release assets if not cached
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -97,9 +110,13 @@ jobs:
           fi
           ls -lh /tmp/xga-release-assets
 
+      # Pull the NASA Fornax high-energy astrophysics container image from GHCR
       - name: Pull NASA Fornax HEA container image
         run: docker pull "${FORNAX_IMAGE}"
 
+      # Mount the checked-out repository at /workspace and the release tarballs at /ci-assets inside
+      #  fornax-hea, create a fresh micromamba Python environment for the matrix Python version,
+      #  extract the test/calibration archives, source the unified mission setup script, and run Tier 1 tests
       - name: Run Tier 1 unit and product tests in Fornax container
         run: |
           docker run --rm \
@@ -137,6 +154,7 @@ jobs:
                 tests/test_xspec/test_models.py
             "
 
+      # Upload the parallel-mode coverage file produced by this Python version for later combination
       - name: Upload Tier 1 coverage data
         uses: actions/upload-artifact@v4
         with:
@@ -144,6 +162,9 @@ jobs:
           path: .coverage.tier1.py${{ matrix.python-version }}*
           if-no-files-found: ignore
 
+  # Tier 2 shards the heavy SAS, eSASS, XSPEC, and sourcetools generation/fitting tests across 6 parallel
+  #  runners so each shard finishes well under GitHub Actions' 6-hour per-job timeout.
+  #  Runs automatically on pushes to master, on workflow_dispatch, or on PRs labeled 'run-full-tests'
   tier2-backend:
     name: Tier 2 Backend Shard (${{ matrix.shard.name }})
     runs-on: ubuntu-latest
@@ -175,6 +196,7 @@ jobs:
             tests: "tests/test_sourcetools/test_density.py tests/test_sourcetools/test_temperature.py tests/test_sourcetools/test_entropy.py tests/test_sourcetools/test_mass.py"
             needs_xspec_data: true
     steps:
+      # Free runner disk space before pulling the container image and downloading release assets
       - name: Free runner disk space
         run: |
           sudo rm -rf /usr/share/dotnet
@@ -211,6 +233,9 @@ jobs:
       - name: Pull NASA Fornax HEA container image
         run: docker pull "${FORNAX_IMAGE}"
 
+      # Run the shard inside fornax-hea. For shards that execute XSPEC fits (needs_xspec_data == true),
+      #  we also install xspec-data into /opt/envs/heasoft because fornax-hea strips spectral/modelData
+      #  (APEC emissivity tables, etc.) from the image to save space
       - name: Run Tier 2 backend shard (${{ matrix.shard.name }}) in Fornax container
         run: |
           docker run --rm \
@@ -250,6 +275,8 @@ jobs:
           path: .coverage.tier2.${{ matrix.shard.name }}*
           if-no-files-found: ignore
 
+  # Download all parallel-mode .coverage.* artifacts produced by Tier 1 and Tier 2 shards,
+  #  combine them into a single coverage database, print a summary report, and export coverage.xml
   coverage-report:
     name: Combine Coverage Reports
     runs-on: ubuntu-latest
