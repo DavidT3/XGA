@@ -126,7 +126,9 @@ jobs:
       # Mount the checked-out repository at /workspace, the release tarballs at /ci-assets, and the S3
       #  calibration directories at /opt/support-data/xmm_ccf and /opt/support-data/erosita_caldb4DR1
       #  inside fornax-hea, create a fresh micromamba Python environment for the matrix Python version,
-      #  extract the test dataset archives, source the unified mission setup script, and run core and product tests
+      #  extract the test dataset archives, source the unified mission setup script, dynamically set
+      #  num_cores in xga.cfg to the runner's CPU count, and automatically discover and run all core,
+      #  product, source, sample, and model tests
       - name: Run core and product tests in Fornax container
         run: |
           docker run --rm \
@@ -143,27 +145,19 @@ jobs:
               python -m pip install --no-cache-dir -e .
               python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets
               source tests/ci/fornax_env_setup.sh
+              sed -i \"s/^num_cores = .*/num_cores = \$(nproc)/\" /workspace/tests/test_data/config/xga.cfg
               export XGA_CONFIG_DIR=/workspace/tests/test_data/config/
-              python -c 'import xga; _ = xga.CENSUS'
+              python -c 'import xga; print(f\"XGA configured with NUM_CORES={xga.NUM_CORES}\"); _ = xga.CENSUS'
+              CORE_TEST_FILES=\$(find tests -name 'test_*.py' \
+                ! -path 'tests/test_generate/*' \
+                ! -path 'tests/test_sourcetools/*' \
+                ! -path 'tests/test_xspec/test_fit_*.py' \
+                | sort)
+              echo \"Running core and product test files:\"
+              echo \"\${CORE_TEST_FILES}\"
               COVERAGE_FILE=.coverage.core-and-products.py${{ matrix.python-version }} \
                 coverage run --parallel-mode --source=xga -m unittest -v \
-                tests/test_docs/test_metadata.py \
-                tests/test_utils/test_utils.py \
-                tests/test_products/test_base.py \
-                tests/test_products/test_download.py \
-                tests/test_products/test_events.py \
-                tests/test_products/test_lightcurve.py \
-                tests/test_products/test_phot.py \
-                tests/test_products/test_profile.py \
-                tests/test_imagetools/test_misc.py \
-                tests/test_imagetools/test_smooth.py \
-                tests/test_sources/test_base.py \
-                tests/test_sources/test_extended.py \
-                tests/test_sources/test_loading.py \
-                tests/test_sources/test_retrieval_correctness.py \
-                tests/test_samples/test_base.py \
-                tests/test_sourcetools/test_common.py \
-                tests/test_xspec/test_models.py
+                \${CORE_TEST_FILES}
             "
 
       # Upload the parallel-mode coverage file produced by this Python version for later combination
@@ -190,22 +184,22 @@ jobs:
       matrix:
         test-group:
           - name: sas-phot-lc
-            tests: "tests/test_generate/test_sas_phot.py tests/test_generate/test_sas_lightcurve.py"
+            tests: "find tests/test_generate -name 'test_sas_*.py' ! -name 'test_sas_spec.py' | sort"
             needs_xspec_data: false
           - name: sas-spec
-            tests: "tests/test_generate/test_sas_spec.py"
+            tests: "echo tests/test_generate/test_sas_spec.py"
             needs_xspec_data: false
           - name: esass-phot-lc-misc
-            tests: "tests/test_generate/test_esass_phot.py tests/test_generate/test_esass_lightcurve.py tests/test_generate/test_esass_misc.py"
+            tests: "find tests/test_generate -name 'test_esass_*.py' ! -name 'test_esass_spec.py' | sort"
             needs_xspec_data: false
           - name: esass-spec
-            tests: "tests/test_generate/test_esass_spec.py"
+            tests: "echo tests/test_generate/test_esass_spec.py"
             needs_xspec_data: false
           - name: xspec-fit
-            tests: "tests/test_xspec/test_fit_general.py tests/test_xspec/test_fit_profile.py"
+            tests: "find tests/test_xspec -name 'test_fit_*.py' | sort"
             needs_xspec_data: true
           - name: sourcetools-physics
-            tests: "tests/test_sourcetools/test_density.py tests/test_sourcetools/test_temperature.py tests/test_sourcetools/test_entropy.py tests/test_sourcetools/test_mass.py"
+            tests: "find tests/test_sourcetools -name 'test_*.py' | sort"
             needs_xspec_data: true
     steps:
       # Free runner disk space before pulling the container image and downloading release assets
@@ -295,11 +289,15 @@ jobs:
               python -m pip install --no-cache-dir -e .
               python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets
               source tests/ci/fornax_env_setup.sh
+              sed -i \"s/^num_cores = .*/num_cores = \$(nproc)/\" /workspace/tests/test_data/config/xga.cfg
               export XGA_CONFIG_DIR=/workspace/tests/test_data/config/
-              python -c 'import xga; _ = xga.CENSUS'
+              python -c 'import xga; print(f\"XGA configured with NUM_CORES={xga.NUM_CORES}\"); _ = xga.CENSUS'
+              BACKEND_TEST_FILES=\$(${{ matrix.test-group.tests }})
+              echo \"Running backend test files for ${{ matrix.test-group.name }}:\"
+              echo \"\${BACKEND_TEST_FILES}\"
               COVERAGE_FILE=.coverage.backend.${{ matrix.test-group.name }} \
                 coverage run --parallel-mode --source=xga -m unittest -v \
-                ${{ matrix.test-group.tests }}
+                \${BACKEND_TEST_FILES}
             "
 
       - name: Upload backend test group coverage data
