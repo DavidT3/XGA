@@ -83,7 +83,7 @@ jobs:
           df -h
 
       # Full git history and tags are fetched so setuptools-scm can compute the package version cleanly
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -91,7 +91,7 @@ jobs:
       # Cache the downloaded GitHub Release tar.gz archives keyed by TEST_DATA_TAG so subsequent runs
       #  do not have to re-download the compressed DAXA and XGA test data archives
       - name: Cache test data release assets
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /tmp/xga-release-assets
           key: xga-release-assets-${{ env.TEST_DATA_TAG }}
@@ -182,7 +182,7 @@ jobs:
 
       # Upload the parallel-mode coverage file produced by this Python version for later combination
       - name: Upload core and product test coverage data
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-core-and-products-py${{ matrix.python-version }}
           path: .coverage.core-and-products.py${{ matrix.python-version }}*
@@ -226,13 +226,13 @@ jobs:
           sudo rm -rf /usr/local/share/boost
           df -h
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           fetch-tags: true
 
       - name: Cache test data release assets
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /tmp/xga-release-assets
           key: xga-release-assets-${{ env.TEST_DATA_TAG }}
@@ -312,7 +312,7 @@ jobs:
             "
 
       - name: Upload backend test group coverage data
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-backend-${{ matrix.test-group.name }}
           path: .coverage.backend.${{ matrix.test-group.name }}*
@@ -327,15 +327,15 @@ jobs:
     needs: [core-and-product-tests, backend-generation-and-fitting]
     if: always() && (needs.core-and-product-tests.result == 'success' || needs.backend-generation-and-fitting.result == 'success')
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install coverage
         run: python -m pip install coverage
       - name: Download coverage artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: coverage-*
           merge-multiple: true
@@ -355,7 +355,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage.xml
       - name: Upload combined coverage XML
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-combined-xml
           path: coverage.xml
