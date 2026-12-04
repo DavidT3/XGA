@@ -112,8 +112,11 @@ jobs:
           ls -lh /tmp/xga-release-assets
 
       # Install Mountpoint for Amazon S3 and mount the public s3://nasa-heasarc bucket (us-east-1)
-      #  read-only with a local disk cache so XMM CCFs (xmm/data/CCF) and the eROSITA DR1 CalDB
-      #  (caldb/data/SRG/caldb4DR1) can be bind-mounted directly into the Fornax container
+      #  read-only with a local disk cache and indefinite metadata caching so XMM CCFs (xmm/data/CCF)
+      #  can be bind-mounted directly into the Fornax container. For the eROSITA DR1 CalDB
+      #  (caldb/data/SRG/caldb4DR1, ~1.3 GB across 513 files), we copy the tree onto the runner's local
+      #  SSD (/tmp/erosita_caldb4DR1) so eSASS tasks such as expmap and srctool perform random-access
+      #  FITS reads against native local storage rather than across the FUSE boundary
       - name: Mount public nasa-heasarc S3 bucket for mission calibration files
         run: |
           wget -q https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.deb -O /tmp/mount-s3.deb
@@ -128,20 +131,22 @@ jobs:
             --allow-other \
             --region us-east-1 \
             --cache /tmp/s3-cache \
+            --metadata-ttl indefinite \
             nasa-heasarc /tmp/nasa-heasarc
           ls -la /tmp/nasa-heasarc/xmm/data/CCF | head -n 5
-          ls -la /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1
+          cp -r /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 /tmp/erosita_caldb4DR1
+          ls -la /tmp/erosita_caldb4DR1
 
       # Pull the NASA Fornax high-energy astrophysics container image from GHCR
       - name: Pull NASA Fornax HEA container image
         run: docker pull "${FORNAX_IMAGE}"
 
-      # Mount the checked-out repository at /workspace, the release tarballs at /ci-assets, and the S3
-      #  calibration directories at /opt/support-data/xmm_ccf and /opt/support-data/erosita_caldb4DR1
-      #  inside fornax-hea, create a fresh micromamba Python environment for the matrix Python version,
-      #  extract the test dataset archives, source the unified mission setup script, dynamically set
-      #  num_cores in xga.cfg to the runner's CPU count, and automatically discover and run all core,
-      #  product, source, sample, and model tests
+      # Mount the checked-out repository at /workspace, the release tarballs at /ci-assets, the S3-mounted
+      #  XMM CCF directory at /opt/support-data/xmm_ccf, and the local-SSD copy of the eROSITA CalDB at
+      #  /opt/support-data/erosita_caldb4DR1 inside fornax-hea, create a fresh micromamba Python environment
+      #  for the matrix Python version, extract the test dataset archives, source the unified mission setup
+      #  script, dynamically set num_cores in xga.cfg to the runner's CPU count, and automatically discover
+      #  and run all core, product, source, sample, and model tests
       - name: Run core and product tests in Fornax container
         run: |
           sudo chmod -R a+rwX "${GITHUB_WORKSPACE}"
@@ -149,7 +154,7 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/workspace" \
             -v "/tmp/xga-release-assets:/ci-assets:ro" \
             -v "/tmp/nasa-heasarc/xmm/data/CCF:/opt/support-data/xmm_ccf:ro" \
-            -v "/tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
+            -v "/tmp/erosita_caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
             -w /workspace \
             "${FORNAX_IMAGE}" \
             bash -eo pipefail -c "
@@ -253,8 +258,11 @@ jobs:
           ls -lh /tmp/xga-release-assets
 
       # Install Mountpoint for Amazon S3 and mount the public s3://nasa-heasarc bucket (us-east-1)
-      #  read-only with a local disk cache so XMM CCFs (xmm/data/CCF) and the eROSITA DR1 CalDB
-      #  (caldb/data/SRG/caldb4DR1) can be bind-mounted directly into the Fornax container
+      #  read-only with a local disk cache and indefinite metadata caching so XMM CCFs (xmm/data/CCF)
+      #  can be bind-mounted directly into the Fornax container. For the eROSITA DR1 CalDB
+      #  (caldb/data/SRG/caldb4DR1, ~1.3 GB across 513 files), we copy the tree onto the runner's local
+      #  SSD (/tmp/erosita_caldb4DR1) so eSASS tasks such as expmap and srctool perform random-access
+      #  FITS reads against native local storage rather than across the FUSE boundary
       - name: Mount public nasa-heasarc S3 bucket for mission calibration files
         run: |
           wget -q https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.deb -O /tmp/mount-s3.deb
@@ -269,9 +277,11 @@ jobs:
             --allow-other \
             --region us-east-1 \
             --cache /tmp/s3-cache \
+            --metadata-ttl indefinite \
             nasa-heasarc /tmp/nasa-heasarc
           ls -la /tmp/nasa-heasarc/xmm/data/CCF | head -n 5
-          ls -la /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1
+          cp -r /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 /tmp/erosita_caldb4DR1
+          ls -la /tmp/erosita_caldb4DR1
 
       - name: Pull NASA Fornax HEA container image
         run: docker pull "${FORNAX_IMAGE}"
@@ -286,7 +296,7 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/workspace" \
             -v "/tmp/xga-release-assets:/ci-assets:ro" \
             -v "/tmp/nasa-heasarc/xmm/data/CCF:/opt/support-data/xmm_ccf:ro" \
-            -v "/tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
+            -v "/tmp/erosita_caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
             -w /workspace \
             "${FORNAX_IMAGE}" \
             bash -eo pipefail -c "

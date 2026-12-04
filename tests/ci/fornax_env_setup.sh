@@ -11,10 +11,14 @@ export SUPPORT_DATA_DIR="${SUPPORT_DATA_DIR:-/opt/support-data}"
 
 # In the fornax-hea image, mission support data (such as heasoft-6.36/refdata and xmmsas-22.1.0/data)
 #  is stored under /shared-storage/support-data and symlinked from /opt/support-data.
-#  We ensure that symlink exists before sourcing any mission initialization scripts
+#  We ensure that symlink exists before sourcing any mission initialization scripts, and also ensure the
+#  target directory for the /opt/envs/heasoft/heasoft/spectral/modelData symlink exists even in CI jobs
+#  that do not install the full xspec-data package (otherwise xga/utils.py fails with FileNotFoundError
+#  when calling os.listdir on $HEADAS/spectral/modelData while parsing model.dat)
 if [ ! -e "$SUPPORT_DATA_DIR" ] && [ -d "/shared-storage/support-data" ]; then
     ln -sfn /shared-storage/support-data "$SUPPORT_DATA_DIR"
 fi
+mkdir -p /shared-storage/support-data/heasoft-6.36/spectral/modelData 2>/dev/null || true
 
 # Record the bin directory of the currently active test Python environment and its CONDA_PREFIX
 #  before sourcing the mission activation scripts, because headas-init.sh and setsas.sh prepend
@@ -106,3 +110,53 @@ if [ -n "${PYTHONPATH:-}" ]; then
     export PYTHONPATH="$_CLEAN_PYTHONPATH"
     unset _CLEAN_PYTHONPATH _PYPATH_PARTS _part
 fi
+
+# 6. Unbuffered Python output and real-time tqdm progress bars for GitHub Actions logs
+# Force Python stdout/stderr streams to be completely unbuffered in CI
+export PYTHONUNBUFFERED=1
+
+# In non-TTY CI environments (such as docker run inside GitHub Actions), tqdm's default status_printer
+#  writes a leading carriage return ('\r' + s) with no trailing newline until the progress bar closes.
+#  Because the GitHub Actions log runner buffers each line until a trailing newline or subsequent '\r'
+#  arrives, the initial 0% progress bar for a single-task (0/1) command is held in the buffer until the
+#  command finishes. Injecting a small sitecustomize.py hook into PYTHONPATH overrides tqdm.status_printer
+#  to terminate each status update with '\n' so every 0%, intermediate, and 100% update is flushed to the
+#  live GitHub Actions log immediately without modifying XGA's library code
+_XGA_SITECUSTOMIZE_DIR="/tmp/xga_ci_sitecustomize"
+mkdir -p "$_XGA_SITECUSTOMIZE_DIR"
+cat << 'EOF' > "$_XGA_SITECUSTOMIZE_DIR/sitecustomize.py"
+# This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
+# Last modified by David J Turner (djturner@umbc.edu) 12/3/26, 5:50 PM. Copyright (c) The Contributors.
+"""CI sitecustomize hook to flush tqdm progress bar updates as newline-terminated lines in non-TTY logs."""
+
+import sys
+
+try:
+    import tqdm.std
+
+    # Define a newline-flushing status printer so non-TTY CI log runners emit every progress update
+    #  (including the initial 0% bar) immediately rather than waiting for the next '\r' or bar closure
+    def _ci_newline_status_printer(file):
+        fp = file
+        fp_flush = getattr(fp, "flush", lambda: None)
+        if fp in (sys.stderr, sys.stdout):
+            getattr(sys.stderr, "flush", lambda: None)()
+            getattr(sys.stdout, "flush", lambda: None)()
+
+        def _print_status(s: str) -> None:
+            fp.write(str(s) + "\n")
+            fp_flush()
+
+        return _print_status
+
+    tqdm.std.tqdm.status_printer = staticmethod(_ci_newline_status_printer)
+except Exception:
+    pass
+EOF
+
+if [ -n "${PYTHONPATH:-}" ]; then
+    export PYTHONPATH="$_XGA_SITECUSTOMIZE_DIR:$PYTHONPATH"
+else
+    export PYTHONPATH="$_XGA_SITECUSTOMIZE_DIR"
+fi
+unset _XGA_SITECUSTOMIZE_DIR
