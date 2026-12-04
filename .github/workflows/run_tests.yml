@@ -162,7 +162,7 @@ jobs:
               micromamba create -y -n xga-test -c conda-forge python=${{ matrix.python-version }} pip coverage tomli fitsio pyabel
               eval \"\$(micromamba shell hook --shell bash)\"
               micromamba activate xga-test
-              python -m pip install --no-cache-dir -e '.[wide_product_compatibility]'
+              python -m pip install --no-cache-dir '.[wide_product_compatibility]'
               python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets
               source tests/ci/fornax_env_setup.sh
               sed -i \"s/^num_cores = .*/num_cores = \$(nproc)/\" /workspace/tests/test_data/config/xga.cfg
@@ -297,7 +297,7 @@ jobs:
               micromamba create -y -n xga-test -c conda-forge python=3.12 pip coverage fitsio pyabel
               eval \"\$(micromamba shell hook --shell bash)\"
               micromamba activate xga-test
-              python -m pip install --no-cache-dir -e '.[wide_product_compatibility]'
+              python -m pip install --no-cache-dir '.[wide_product_compatibility]'
               python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets
               source tests/ci/fornax_env_setup.sh
               sed -i \"s/^num_cores = .*/num_cores = \$(nproc)/\" /workspace/tests/test_data/config/xga.cfg
