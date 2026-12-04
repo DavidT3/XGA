@@ -11,14 +11,24 @@ export SUPPORT_DATA_DIR="${SUPPORT_DATA_DIR:-/opt/support-data}"
 
 # In the fornax-hea image, mission support data (such as heasoft-6.36/refdata and xmmsas-22.1.0/data)
 #  is stored under /shared-storage/support-data and symlinked from /opt/support-data.
-#  We ensure that symlink exists before sourcing any mission initialization scripts, and also ensure the
-#  target directory for the /opt/envs/heasoft/heasoft/spectral/modelData symlink exists even in CI jobs
-#  that do not install the full xspec-data package (otherwise xga/utils.py fails with FileNotFoundError
-#  when calling os.listdir on $HEADAS/spectral/modelData while parsing model.dat)
+#  We ensure that symlink exists before sourcing any mission initialization scripts, and populate
+#  /shared-storage/support-data/heasoft-6.36/spectral/modelData with the specific XSPEC modelData files
+#  required by XGA (APEC v3.1.3 continuum and line tables for HEASoft 6.36) from HEASARC so xga/utils.py
+#  detects a non-empty modelData directory and XSPEC APEC/bapec fits and fakeit runs have their tables
 if [ ! -e "$SUPPORT_DATA_DIR" ] && [ -d "/shared-storage/support-data" ]; then
     ln -sfn /shared-storage/support-data "$SUPPORT_DATA_DIR"
 fi
-mkdir -p /shared-storage/support-data/heasoft-6.36/spectral/modelData 2>/dev/null || true
+_XSPEC_MODELDATA_DIR="/shared-storage/support-data/heasoft-6.36/spectral/modelData"
+mkdir -p "$_XSPEC_MODELDATA_DIR" 2>/dev/null || true
+for _apec_file in apec_v3.1.3_coco.fits apec_v3.1.3_line.fits; do
+    if [ -d "$_XSPEC_MODELDATA_DIR" ] && [ ! -f "$_XSPEC_MODELDATA_DIR/$_apec_file" ]; then
+        echo "Downloading XSPEC modelData file $_apec_file from HEASARC..."
+        curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+            "https://heasarc.gsfc.nasa.gov/FTP/software/xspec/spectral/modelData/$_apec_file" \
+            -o "$_XSPEC_MODELDATA_DIR/$_apec_file"
+    fi
+done
+unset _XSPEC_MODELDATA_DIR _apec_file
 
 # Record the bin directory of the currently active test Python environment and its CONDA_PREFIX
 #  before sourcing the mission activation scripts, because headas-init.sh and setsas.sh prepend

@@ -162,7 +162,7 @@ jobs:
               micromamba create -y -n xga-test -c conda-forge python=${{ matrix.python-version }} pip coverage tomli fitsio pyabel
               eval \"\$(micromamba shell hook --shell bash)\"
               micromamba activate xga-test
-              python -m pip install --no-cache-dir -e .
+              python -m pip install --no-cache-dir -e '.[wide_product_compatibility]'
               python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets
               source tests/ci/fornax_env_setup.sh
               sed -i \"s/^num_cores = .*/num_cores = \$(nproc)/\" /workspace/tests/test_data/config/xga.cfg
@@ -206,22 +206,16 @@ jobs:
         test-group:
           - name: sas-phot-lc
             tests: "find tests/test_generate -name 'test_sas_*.py' ! -name 'test_sas_spec.py' | sort"
-            needs_xspec_data: false
           - name: sas-spec
             tests: "echo tests/test_generate/test_sas_spec.py"
-            needs_xspec_data: false
           - name: esass-phot-lc-misc
             tests: "find tests/test_generate -name 'test_esass_*.py' ! -name 'test_esass_spec.py' | sort"
-            needs_xspec_data: false
           - name: esass-spec
             tests: "echo tests/test_generate/test_esass_spec.py"
-            needs_xspec_data: false
           - name: xspec-fit
             tests: "find tests/test_xspec -name 'test_fit_*.py' | sort"
-            needs_xspec_data: true
           - name: sourcetools-physics
             tests: "find tests/test_sourcetools -name 'test_*.py' | sort"
-            needs_xspec_data: true
     steps:
       # Free runner disk space before pulling the container image and downloading release assets
       - name: Free runner disk space
@@ -286,9 +280,8 @@ jobs:
       - name: Pull NASA Fornax HEA container image
         run: docker pull "${FORNAX_IMAGE}"
 
-      # Run the test group inside fornax-hea. For test groups that execute XSPEC fits (needs_xspec_data == true),
-      #  we also install xspec-data into /opt/envs/heasoft because fornax-hea strips spectral/modelData
-      #  (APEC emissivity tables, etc.) from the image to save space
+      # Run the test group inside fornax-hea; fornax_env_setup.sh downloads the required APEC v3.1.3
+      #  modelData tables from HEASARC into /shared-storage/support-data/heasoft-6.36/spectral/modelData
       - name: Run backend generation and fitting (${{ matrix.test-group.name }}) in Fornax container
         run: |
           sudo chmod -R a+rwX "${GITHUB_WORKSPACE}"
@@ -301,21 +294,10 @@ jobs:
             "${FORNAX_IMAGE}" \
             bash -eo pipefail -c "
               git config --global --add safe.directory /workspace
-              if [ '${{ matrix.test-group.needs_xspec_data }}' = 'true' ]; then
-                micromamba install -y -n heasoft --no-deps --relocate-prefix \
-                  -c https://heasarc.gsfc.nasa.gov/FTP/software/conda/ -c conda-forge \
-                  xspec-data=6.36.*
-                mkdir -p /opt/support-data/heasoft-6.36/spectral
-                if [ -d /opt/envs/heasoft/heasoft/spectral/modelData ] && [ ! -L /opt/envs/heasoft/heasoft/spectral/modelData ]; then
-                  mv /opt/envs/heasoft/heasoft/spectral/modelData /opt/support-data/heasoft-6.36/spectral/
-                  ln -sfn /opt/support-data/heasoft-6.36/spectral/modelData /opt/envs/heasoft/heasoft/spectral/modelData
-                fi
-                micromamba clean --all -y
-              fi
               micromamba create -y -n xga-test -c conda-forge python=3.12 pip coverage fitsio pyabel
               eval \"\$(micromamba shell hook --shell bash)\"
               micromamba activate xga-test
-              python -m pip install --no-cache-dir -e .
+              python -m pip install --no-cache-dir -e '.[wide_product_compatibility]'
               python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets
               source tests/ci/fornax_env_setup.sh
               sed -i \"s/^num_cores = .*/num_cores = \$(nproc)/\" /workspace/tests/test_data/config/xga.cfg

@@ -5,10 +5,7 @@
 import argparse
 import os
 import tarfile
-from datetime import datetime
 from pathlib import Path
-
-from astropy.io import fits
 
 # Standard filenames for the compressed test dataset archives uploaded to the GitHub Release
 DAXA_ARCHIVE_NAME = "xga-test-daxa-output.tar.gz"
@@ -97,6 +94,11 @@ def _collect_xga_output_files(repo_root: Path) -> list[Path]:
         if any(part.startswith("tempdir_") for part in path.parts):
             continue
 
+        # Skip machine-specific XMM-Newton calibration index files (ccf.mif and ccf.cif) so XGA generates
+        #  indices matching the CCF files present in the target environment's SAS_CCFPATH
+        if path.name in ("ccf.mif", "ccf.cif"):
+            continue
+
         selected.append(path.relative_to(repo_root))
 
     return sorted(selected)
@@ -174,22 +176,18 @@ def extract_assets(
             print(f"Extracting {archive_path} into {repo_root}")
             _safe_extract_tar(archive_path, repo_root)
 
-    # WORKAROUND / BODGE FOR XMM SAS mifbuild IN CI:
-    #  xga.generate.sas.misc.mifbuild (xga/generate/sas/misc.py:67) checks whether the FITS 'DATE' header of
-    #  tests/test_data/xga_output/xmm/ccf.mif matches today's date (datetime.today().strftime("%Y-%m-%d")).
-    #  When they do not match, mifbuild runs 'cifbuild masterindex=yes calindexset=ccf.mif', which traverses and
-    #  reads the FITS header of all ~4,000 CCF files in $SAS_CCFPATH. Over the mount-s3 FUSE mount of
-    #  s3://nasa-heasarc/xmm/data/CCF, that full-directory scan takes ~14 minutes per job, whereas subsequent
-    #  per-ObsID cifbuild calls that reuse an existing ccf.mif only touch ~30 CCF files and complete in ~0.1s.
-    #  Until mifbuild's daily-regeneration policy or CI calibration staging is revisited, we stamp today's date
-    #  into the extracted ccf.mif primary header so mifbuild reuses the pre-generated master index file.
-    mif_path = repo_root / "tests" / "test_data" / "xga_output" / "xmm" / "ccf.mif"
-    if mif_path.is_file():
-        today_str = datetime.today().strftime("%Y-%m-%dT00:00:00")
-        with fits.open(mif_path, mode="update") as mif_hdul:
-            mif_hdul[0].header["DATE"] = today_str
-            mif_hdul.flush()
-        print(f"Updated DATE header of {mif_path} to {today_str} to prevent full S3 mifbuild rebuild in CI")
+    # Remove any pre-generated XMM-Newton calibration index files (ccf.mif and per-ObsID ccf.cif) present in
+    #  already-uploaded xga_output archives so XGA's mifbuild and cifbuild wrappers generate fresh indices
+    #  matching the CCF files available in the CI environment's SAS_CCFPATH
+    xmm_out_root = repo_root / "tests" / "test_data" / "xga_output" / "xmm"
+    if xmm_out_root.is_dir():
+        for ccf_index in (
+            *xmm_out_root.glob("ccf.mif"),
+            *xmm_out_root.glob("*/ccf.cif"),
+        ):
+            if ccf_index.is_file():
+                ccf_index.unlink()
+                print(f"Removed pre-generated calibration index {ccf_index} so SAS regenerates it in CI")
 
 
 def main() -> None:
