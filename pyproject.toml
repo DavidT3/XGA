@@ -82,12 +82,13 @@ dev = [
 "Bug Tracker" = "http://github.com/DavidT3/XGA/issues"
 
 [tool.setuptools]
-packages = ["xga"]
 include-package-data = true
 
+[tool.setuptools.packages.find]
+include = ["xga*"]
+
 [tool.setuptools.package-data]
-"xga.files" = ["*"]
-"xga.xspec_scripts" = ["*"]
+"xga" = ["files/*", "xspec_scripts/*"]
 
 [tool.setuptools_scm]
 write_to = "xga/_version.py"

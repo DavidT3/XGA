@@ -146,7 +146,7 @@ class TestPhotometricRetrieval(unittest.TestCase):
     @require_esass
     def test_erass_multi_tile_real_image_retrieval(self) -> None:
         """Test real eRASS image retrieval when 3 sky tiles are loaded."""
-        # Retrieve the shared eRASS test GalaxyCluster (which loads 3 sky tiles via the 3.6 deg search distance)
+        # Retrieve the shared eRASS test GalaxyCluster (which loads 3 sky tiles via the 2.9 deg search distance)
         src = get_test_source("erass")
         self.assertGreater(len(src.obs_ids["erass"]), 1)
 
