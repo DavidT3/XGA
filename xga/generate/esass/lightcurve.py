@@ -115,16 +115,24 @@ def _lc_cmds(
             #  module spectra.
             cur_inst_srctool_id = inst_srctool_id[inst_ind]
 
+            # BaseSource.get_lightcurves and get_combined_lightcurves expect the pattern argument to be either
+            #  'default', None, or a dictionary mapping instrument categories ('tm' and 'combined' for eROSITA)
+            #  to string pattern expressions
+            patt_dict = {"tm": patt_str, "combined": patt_str}
+
             try:
                 if use_combine_obs and (len(source.obs_ids[cur_evt_list.telescope]) > 1):
+                    # Check whether a multi-observation combined light curve (for either 'combined' TMs or a
+                    #  specific TM instrument when combine_tm=False) already exists on the source
                     check_lc = source.get_combined_lightcurves(
                         outer_radii[s_ind],
                         inner_radii[s_ind],
                         lo_en,
                         hi_en,
                         time_bin_size,
-                        patt_str,
+                        patt_dict,
                         cur_evt_list.telescope,
+                        inst=inst,
                     )
 
                 else:
@@ -137,7 +145,7 @@ def _lc_cmds(
                         lo_en,
                         hi_en,
                         time_bin_size,
-                        patt_str,
+                        patt_dict,
                         cur_evt_list.telescope,
                     )
 
