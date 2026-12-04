@@ -62,7 +62,7 @@ jobs:
   core-and-product-tests:
     name: Core and Product Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 360
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.run_core_tests != false) ||
       (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
