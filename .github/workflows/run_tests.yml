@@ -1,0 +1,362 @@
+# This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
+# Last modified by David J Turner (djturner@umbc.edu) 12/03/26. Copyright (c) The Contributors.
+#
+# Automated CI/CD test workflow using the NASA Fornax high-energy astrophysics container image
+# (ghcr.io/nasa-fornax/fornax-images/fornax-hea), the public s3://nasa-heasarc calibration bucket,
+# and GitHub Release test data assets.
+
+name: Run XGA Test Suite
+
+# While the CI test pipeline is being dialed in, automatic push and PR-sync triggers are commented out
+#  so tests only run manually via workflow_dispatch or when one of the test-trigger labels
+#  ('run-all-tests', 'run-core-tests', 'run-backend-tests') is added to a pull request
+on:
+  # push:
+  #   branches:
+  #     - master
+  pull_request:
+    types:
+      # - opened
+      # - synchronize
+      # - reopened
+      - labeled
+  workflow_dispatch:
+    inputs:
+      run_core_tests:
+        description: "Run core unit, product, source, sample, and model tests"
+        required: false
+        default: true
+        type: boolean
+      run_backend_generation_tests:
+        description: "Run backend generation, XSPEC fitting, and sourcetools test groups"
+        required: false
+        default: true
+        type: boolean
+      test_data_tag:
+        description: "GitHub Release tag hosting the XGA test data tar.gz assets"
+        required: false
+        default: "test-data-v1"
+        type: string
+      fornax_image_tag:
+        description: "Tag for ghcr.io/nasa-fornax/fornax-images/fornax-hea"
+        required: false
+        default: "dev-addeROSITAeSASSBuildScript"
+        type: string
+
+# Cancel any in-progress test workflow run on the same branch/PR when a newer commit is pushed
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Default container image and GitHub Release tag used across all test jobs unless overridden via workflow_dispatch
+env:
+  FORNAX_IMAGE: ghcr.io/nasa-fornax/fornax-images/fornax-hea:${{ inputs.fornax_image_tag || 'dev-addeROSITAeSASSBuildScript' }}
+  TEST_DATA_TAG: ${{ inputs.test_data_tag || 'test-data-v1' }}
+
+jobs:
+  # Run core unit, product, source, sample, retrieval, and model tests against the pre-generated xga_output
+  #  dataset across Python 3.10, 3.12, 3.14, and 3.15.
+  #  Triggered manually via workflow_dispatch or by adding 'run-all-tests' or 'run-core-tests' to a PR
+  #  (once automatic triggers are restored, also add: github.event_name == 'push' ||
+  #  (github.event_name == 'pull_request' && github.event.action != 'labeled'))
+  core-and-product-tests:
+    name: Core and Product Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.run_core_tests != false) ||
+      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+       (github.event.label.name == 'run-all-tests' || github.event.label.name == 'run-core-tests'))
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.14", "3.15"]
+    steps:
+      # Remove large pre-installed SDKs on ubuntu-latest (Dotnet, Android, CodeQL, Boost) to free
+      #  ~30 GB of runner disk space before pulling the multi-mission Fornax container image and test data
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/local/share/boost
+          df -h
+
+      # Full git history and tags are fetched so setuptools-scm can compute the package version cleanly
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      # Cache the downloaded GitHub Release tar.gz archives keyed by TEST_DATA_TAG so subsequent runs
+      #  do not have to re-download the compressed DAXA and XGA test data archives
+      - name: Cache test data release assets
+        uses: actions/cache@v6
+        with:
+          path: /tmp/xga-release-assets
+          key: xga-release-assets-${{ env.TEST_DATA_TAG }}
+
+      # On a cache miss, download the xga-test-*.tar.gz archives from the TEST_DATA_TAG GitHub Release
+      - name: Download test data release assets if not cached
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/xga-release-assets
+          if [ ! -f /tmp/xga-release-assets/xga-test-daxa-output.tar.gz ]; then
+            gh release download "${TEST_DATA_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --dir /tmp/xga-release-assets \
+              --pattern "xga-test-*.tar.gz" \
+              --clobber
+          fi
+          ls -lh /tmp/xga-release-assets
+
+      # Install Mountpoint for Amazon S3 and mount the public s3://nasa-heasarc bucket (us-east-1)
+      #  read-only with a local disk cache and indefinite metadata caching so XMM CCFs (xmm/data/CCF)
+      #  can be bind-mounted directly into the Fornax container. For the eROSITA DR1 CalDB
+      #  (caldb/data/SRG/caldb4DR1, ~1.3 GB across 513 files), we copy the tree onto the runner's local
+      #  SSD (/tmp/erosita_caldb4DR1) so eSASS tasks such as expmap and srctool perform random-access
+      #  FITS reads against native local storage rather than across the FUSE boundary
+      - name: Mount public nasa-heasarc S3 bucket for mission calibration files
+        run: |
+          wget -q https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.deb -O /tmp/mount-s3.deb
+          sudo apt-get update
+          sudo apt-get install -y /tmp/mount-s3.deb
+          rm -f /tmp/mount-s3.deb
+          sudo sed -i 's/#user_allow_other/user_allow_other/' /etc/fuse.conf
+          mkdir -p /tmp/nasa-heasarc /tmp/s3-cache
+          mount-s3 \
+            --no-sign-request \
+            --read-only \
+            --allow-other \
+            --region us-east-1 \
+            --cache /tmp/s3-cache \
+            --metadata-ttl indefinite \
+            nasa-heasarc /tmp/nasa-heasarc
+          ls -la /tmp/nasa-heasarc/xmm/data/CCF | head -n 5
+          cp -r /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 /tmp/erosita_caldb4DR1
+          ls -la /tmp/erosita_caldb4DR1
+
+      # Pull the NASA Fornax high-energy astrophysics container image from GHCR
+      - name: Pull NASA Fornax HEA container image
+        run: docker pull "${FORNAX_IMAGE}"
+
+      # Mount the checked-out repository at /workspace, the release tarballs at /ci-assets, the S3-mounted
+      #  XMM CCF directory at /opt/support-data/xmm_ccf, and the local-SSD copy of the eROSITA CalDB at
+      #  /opt/support-data/erosita_caldb4DR1 inside fornax-hea, create a fresh micromamba Python environment
+      #  for the matrix Python version, extract the test dataset archives, source the unified mission setup
+      #  script, dynamically set num_cores in xga.cfg to the runner's CPU count, and automatically discover
+      #  and run all core, product, source, sample, and model tests
+      - name: Run core and product tests in Fornax container
+        run: |
+          sudo chmod -R a+rwX "${GITHUB_WORKSPACE}"
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/workspace" \
+            -v "/tmp/xga-release-assets:/ci-assets:ro" \
+            -v "/tmp/nasa-heasarc/xmm/data/CCF:/opt/support-data/xmm_ccf:ro" \
+            -v "/tmp/erosita_caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
+            -w /workspace \
+            "${FORNAX_IMAGE}" \
+            bash -eo pipefail -c "
+              git config --global --add safe.directory /workspace
+              micromamba create -y -n xga-test -c conda-forge python=${{ matrix.python-version }} pip coverage tomli fitsio pyabel
+              eval \"\$(micromamba shell hook --shell bash)\"
+              micromamba activate xga-test
+              python -m pip install --no-cache-dir '.[wide_product_compatibility]'
+              python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets
+              source tests/ci/fornax_env_setup.sh
+              sed -i \"s/^num_cores = .*/num_cores = \$(nproc)/\" /workspace/tests/test_data/config/xga.cfg
+              export XGA_CONFIG_DIR=/workspace/tests/test_data/config/
+              python -c 'import xga; print(f\"XGA configured with NUM_CORES={xga.NUM_CORES}\"); _ = xga.CENSUS'
+              CORE_TEST_FILES=\$(find tests -name 'test_*.py' \
+                ! -path 'tests/test_generate/*' \
+                ! -path 'tests/test_sourcetools/*' \
+                ! -path 'tests/test_xspec/test_fit_*.py' \
+                | sort)
+              echo \"Running core and product test files:\"
+              echo \"\${CORE_TEST_FILES}\"
+              COVERAGE_FILE=.coverage.core-and-products.py${{ matrix.python-version }} \
+                coverage run --parallel-mode --source=xga -m unittest -v \
+                \${CORE_TEST_FILES}
+            "
+
+      # Upload the parallel-mode coverage file produced by this Python version for later combination
+      - name: Upload core and product test coverage data
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-core-and-products-py${{ matrix.python-version }}
+          path: .coverage.core-and-products.py${{ matrix.python-version }}*
+          if-no-files-found: ignore
+
+  # Run the SAS, eSASS, XSPEC, and sourcetools generation/fitting test groups across 6 parallel
+  #  runners so each test group finishes well under GitHub Actions' 6-hour per-job timeout.
+  #  Triggered manually via workflow_dispatch or by adding 'run-all-tests' or 'run-backend-tests' to a PR
+  #  (once automatic triggers are restored, also add: github.event_name == 'push' ||)
+  backend-generation-and-fitting:
+    name: Backend Generation and Fitting (${{ matrix.test-group.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.run_backend_generation_tests != false) ||
+      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+       (github.event.label.name == 'run-all-tests' || github.event.label.name == 'run-backend-tests'))
+    strategy:
+      fail-fast: false
+      matrix:
+        test-group:
+          - name: sas-phot-lc
+            tests: "find tests/test_generate -name 'test_sas_*.py' ! -name 'test_sas_spec.py' | sort"
+          - name: sas-spec
+            tests: "echo tests/test_generate/test_sas_spec.py"
+          - name: esass-phot-lc-misc
+            tests: "find tests/test_generate -name 'test_esass_*.py' ! -name 'test_esass_spec.py' | sort"
+          - name: esass-spec
+            tests: "echo tests/test_generate/test_esass_spec.py"
+          - name: xspec-fit
+            tests: "find tests/test_xspec -name 'test_fit_*.py' | sort"
+          - name: sourcetools-physics
+            tests: "find tests/test_sourcetools -name 'test_*.py' | sort"
+    steps:
+      # Free runner disk space before pulling the container image and downloading release assets
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/local/share/boost
+          df -h
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Cache test data release assets
+        uses: actions/cache@v6
+        with:
+          path: /tmp/xga-release-assets
+          key: xga-release-assets-${{ env.TEST_DATA_TAG }}
+
+      - name: Download test data release assets if not cached
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/xga-release-assets
+          if [ ! -f /tmp/xga-release-assets/xga-test-daxa-output.tar.gz ]; then
+            gh release download "${TEST_DATA_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --dir /tmp/xga-release-assets \
+              --pattern "xga-test-*.tar.gz" \
+              --clobber
+          fi
+          ls -lh /tmp/xga-release-assets
+
+      # Install Mountpoint for Amazon S3 and mount the public s3://nasa-heasarc bucket (us-east-1)
+      #  read-only with a local disk cache and indefinite metadata caching so XMM CCFs (xmm/data/CCF)
+      #  can be bind-mounted directly into the Fornax container. For the eROSITA DR1 CalDB
+      #  (caldb/data/SRG/caldb4DR1, ~1.3 GB across 513 files), we copy the tree onto the runner's local
+      #  SSD (/tmp/erosita_caldb4DR1) so eSASS tasks such as expmap and srctool perform random-access
+      #  FITS reads against native local storage rather than across the FUSE boundary
+      - name: Mount public nasa-heasarc S3 bucket for mission calibration files
+        run: |
+          wget -q https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.deb -O /tmp/mount-s3.deb
+          sudo apt-get update
+          sudo apt-get install -y /tmp/mount-s3.deb
+          rm -f /tmp/mount-s3.deb
+          sudo sed -i 's/#user_allow_other/user_allow_other/' /etc/fuse.conf
+          mkdir -p /tmp/nasa-heasarc /tmp/s3-cache
+          mount-s3 \
+            --no-sign-request \
+            --read-only \
+            --allow-other \
+            --region us-east-1 \
+            --cache /tmp/s3-cache \
+            --metadata-ttl indefinite \
+            nasa-heasarc /tmp/nasa-heasarc
+          ls -la /tmp/nasa-heasarc/xmm/data/CCF | head -n 5
+          cp -r /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 /tmp/erosita_caldb4DR1
+          ls -la /tmp/erosita_caldb4DR1
+
+      - name: Pull NASA Fornax HEA container image
+        run: docker pull "${FORNAX_IMAGE}"
+
+      # Run the test group inside fornax-hea; fornax_env_setup.sh downloads the required APEC v3.1.3
+      #  modelData tables from HEASARC into /shared-storage/support-data/heasoft-6.36/spectral/modelData
+      - name: Run backend generation and fitting (${{ matrix.test-group.name }}) in Fornax container
+        run: |
+          sudo chmod -R a+rwX "${GITHUB_WORKSPACE}"
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/workspace" \
+            -v "/tmp/xga-release-assets:/ci-assets:ro" \
+            -v "/tmp/nasa-heasarc/xmm/data/CCF:/opt/support-data/xmm_ccf:ro" \
+            -v "/tmp/erosita_caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
+            -w /workspace \
+            "${FORNAX_IMAGE}" \
+            bash -eo pipefail -c "
+              git config --global --add safe.directory /workspace
+              micromamba create -y -n xga-test -c conda-forge python=3.12 pip coverage fitsio pyabel
+              eval \"\$(micromamba shell hook --shell bash)\"
+              micromamba activate xga-test
+              python -m pip install --no-cache-dir '.[wide_product_compatibility]'
+              python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets
+              source tests/ci/fornax_env_setup.sh
+              sed -i \"s/^num_cores = .*/num_cores = \$(nproc)/\" /workspace/tests/test_data/config/xga.cfg
+              export XGA_CONFIG_DIR=/workspace/tests/test_data/config/
+              python -c 'import xga; print(f\"XGA configured with NUM_CORES={xga.NUM_CORES}\"); _ = xga.CENSUS'
+              BACKEND_TEST_FILES=\$(${{ matrix.test-group.tests }})
+              echo \"Running backend test files for ${{ matrix.test-group.name }}:\"
+              echo \"\${BACKEND_TEST_FILES}\"
+              COVERAGE_FILE=.coverage.backend.${{ matrix.test-group.name }} \
+                coverage run --parallel-mode --source=xga -m unittest -v \
+                \${BACKEND_TEST_FILES}
+            "
+
+      - name: Upload backend test group coverage data
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-backend-${{ matrix.test-group.name }}
+          path: .coverage.backend.${{ matrix.test-group.name }}*
+          if-no-files-found: ignore
+
+  # Download all parallel-mode .coverage.* artifacts produced by the core and backend test jobs,
+  #  combine them into a single coverage database, print a summary report, export coverage.xml,
+  #  and upload the combined coverage report to Codecov
+  coverage-report:
+    name: Combine Coverage Reports
+    runs-on: ubuntu-latest
+    needs: [core-and-product-tests, backend-generation-and-fitting]
+    if: always() && (needs.core-and-product-tests.result == 'success' || needs.backend-generation-and-fitting.result == 'success')
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install coverage
+        run: python -m pip install coverage
+      - name: Download coverage artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+      - name: Combine and report coverage
+        run: |
+          if compgen -G ".coverage.*" > /dev/null; then
+            coverage combine
+            coverage report --skip-covered
+            coverage xml
+          else
+            echo "No coverage files found to combine."
+          fi
+      # Upload the combined coverage.xml report to Codecov using the repository's CODECOV_TOKEN secret
+      - name: Upload coverage reports to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage.xml
+      - name: Upload combined coverage XML
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-combined-xml
+          path: coverage.xml
+          if-no-files-found: ignore

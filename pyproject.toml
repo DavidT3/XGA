@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64", "setuptools_scm>=8"]
+requires = ["setuptools>=77", "setuptools_scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,10 +9,10 @@ description = "Python package to easily generate and analyse X-ray astronomy dat
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{name = "David J Turner", email = "djturner@umbc.edu"}]
-license = {file = "LICENSE"}
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: BSD License",
     "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering :: Astronomy",
     "Intended Audience :: Science/Research",
@@ -82,15 +82,17 @@ dev = [
 "Bug Tracker" = "http://github.com/DavidT3/XGA/issues"
 
 [tool.setuptools]
-packages = ["xga"]
 include-package-data = true
 
+[tool.setuptools.packages.find]
+include = ["xga*"]
+
 [tool.setuptools.package-data]
-"xga.files" = ["*"]
-"xga.xspec_scripts" = ["*"]
+"xga" = ["files/*", "xspec_scripts/*"]
 
 [tool.setuptools_scm]
 write_to = "xga/_version.py"
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*"]
 
 [tool.ruff]
 line-length = 120
@@ -208,4 +210,13 @@ omit = [
     "test_*.py",     # Omits any file starting with test_
     "exceptions.py", # The exceptions file doesn't need coverage information.
     "xga/files/parse_xselect_mdb.py",
+]
+
+# Map container paths (/workspace/xga) and runner checkout paths back to the local xga/ directory
+#  so 'coverage combine' in the coverage-report GitHub Actions job can merge .coverage.* files
+#  generated inside the Fornax Docker container
+[tool.coverage.paths]
+source = [
+    "xga/",
+    "/workspace/xga/",
 ]
