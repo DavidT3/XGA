@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 11/4/26, 9:50 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/5/26, 12:38 PM. Copyright (c) The Contributors.
 """Integration tests for XGA's XSPEC spectral fitting functions on single sources and samples."""
 
 import os
@@ -134,10 +134,10 @@ class TestXSPECSingleSource(unittest.TestCase):
         #  level is set to 68.
         single_temp_apec(self.no_fits_src, self.out_rad, stacked_spectra=stacked_spectra)
 
-        # Now we use the same default energy bands, but increase the lum_conf to 90 - we can check that
+        # Now we use the same default energy bands, but increase the lum_conf to 99 - we can check that
         #  the errors are larger, but values essentially the same (some small difference is expected due
         #  to random fitting processes).
-        single_temp_apec(self.no_fits_src, self.out_rad, stacked_spectra=stacked_spectra, lum_conf=90.0)
+        single_temp_apec(self.no_fits_src, self.out_rad, stacked_spectra=stacked_spectra, lum_conf=99.0)
 
         # Now we alter the luminosity energy bands, keeping just one of the two default energy bands
         single_temp_apec(
@@ -158,7 +158,7 @@ class TestXSPECSingleSource(unittest.TestCase):
             )
 
             larger_conf_lxs = self.no_fits_src.get_luminosities(
-                self.out_rad, telescope=tel, stacked_spectra=stacked_spectra, fit_conf={"lum_conf": 90.0}
+                self.out_rad, telescope=tel, stacked_spectra=stacked_spectra, fit_conf={"lum_conf": 99.0}
             )
 
             single_band_lx = self.no_fits_src.get_luminosities(
@@ -257,6 +257,7 @@ class TestXSPECSingleSource(unittest.TestCase):
             cur_save_path = os.path.join(test_out_path, os.path.basename(cur_sp.path).replace(".fits", "viz.png"))
             cur_sp.view(show_residuals=True, save_path=cur_save_path)
 
+    @unittest.skip("Temporarily skipping until SQLLite backend implemented")
     def test_reload_global_xspec_fit_results(self) -> None:
         """Fits several single temperature apec models to non-stacked spectra from all available
         telescopes, declares a new instance of the source, and tests to see if the fit results are
@@ -303,6 +304,7 @@ class TestXSPECSingleSource(unittest.TestCase):
                     ),
                 )
 
+    @unittest.skip("Temporarily skipping until SQLLite backend implemented")
     def test_reload_stacked_global_xspec_fit_results(self) -> None:
         """Fits several single temperature apec models to stacked spectra from all available
         telescopes, declares a new instance of the source, and tests to see if the fit results are

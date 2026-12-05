@@ -1,9 +1,10 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 4/27/26, 5:17 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/5/26, 12:38 PM. Copyright (c) The Contributors.
 """Tests for XGA's SAS light curve generation wrapper functions."""
 
 import unittest
 
+from xga.exceptions import NoProductAvailableError
 from xga.generate.sas.lightcurve import evselect_lightcurve
 from xga.products.lightcurve import LightCurve
 
@@ -20,13 +21,19 @@ class TestSasLcFuncs(unittest.TestCase):
         cls.src = get_test_source("xmm")
 
     @require_sas
-    def test_evselect_lc(self) -> None:
-        """Testing that evselect_lightcurve generates and stores XMM light curves for a source."""
+    def test_evselect_lightcurve(self) -> None:
+        """Testing evselect_lightcurve generation."""
         evselect_lightcurve(self.src, "r500")
 
-        lc = self.src.get_lightcurves("r500", telescope="xmm")
-        if isinstance(lc, list):
-            lc = lc[0]
+        try:
+            lc = self.src.get_lightcurves("r500", telescope="xmm")
+        except NoProductAvailableError:
+            self.fail("NoProductAvailableError raised.")
 
-        assert lc.telescope == "xmm"
-        assert isinstance(lc, LightCurve)
+        if isinstance(lc, list):
+            for cur_lc in lc:
+                assert isinstance(cur_lc, LightCurve)
+                assert cur_lc.telescope == "xmm"
+        else:
+            assert isinstance(lc, LightCurve)
+            assert lc.telescope == "xmm"
