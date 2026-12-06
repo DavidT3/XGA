@@ -6,22 +6,10 @@ but more generic NullSource. All the central logic for setting up, interacting w
 is set up here.
 """
 
-from xga.products.housekeeping import BadPixels, MissionAttitude, MissionMask
-
-try:
-    # Python 3.11+ natively includes chdir in contextlib
-    from contextlib import chdir as ctxlib_chdir
-except ImportError:
-    # Fallback for Python 3.10 and below
-    try:
-        from contextlib_chdir import chdir as ctxlib_chdir  # type: ignore[no-redef]
-    except ImportError as err:
-        raise ImportError(
-            "The optional dependency 'contextlib-chdir' is required to run XGA on this version of Python."
-        ) from err
 import gc
 import os
 import pickle
+from contextlib import chdir as ctxlib_chdir
 from copy import deepcopy
 from glob import glob
 from shutil import copyfile, move
@@ -78,6 +66,7 @@ from xga.products import (
     Spectrum,
 )
 from xga.products.download import download_products
+from xga.products.housekeeping import BadPixels, MissionAttitude, MissionMask
 from xga.products.lightcurve import AggregateLightCurve, LightCurve
 from xga.sourcetools import ang_to_rad, nh_lookup, rad_to_ang, separation_match
 from xga.sourcetools.match import _dist_from_source, census_match

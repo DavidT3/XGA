@@ -3,6 +3,7 @@
 """This module defines the XGA EventList product class for interfacing with X-ray event list data files."""
 
 import os.path
+from importlib.util import find_spec
 from warnings import warn
 
 import numpy as np
@@ -957,6 +958,15 @@ class EventList(BaseProduct):
         # We could likely treat the remote and local file access identically, but we're doing it this way for
         #  now out of an abundance of caution - I don't know how local files would behave using fsspec
         if (read_type == "primary" and self._header is None) or (read_type == "event" and self._event_header is None):
+            # Check whether the event list file is LZW-compressed (.Z) and ensure uncompresspy is installed
+            #  so astropy.io.fits can decompress it instead of raising a generic OSError
+            if self.path.lower().endswith(".z") and find_spec("uncompresspy") is None:
+                raise ImportError(
+                    f"Reading LZW-compressed (.Z) event list files ({self.path}) requires the optional "
+                    "dependency 'uncompresspy'. Install it with 'pip install uncompresspy' or "
+                    "'pip install \"xga[wide_product_compatibility]\"'."
+                )
+
             # We alter the loading behaviours of astropy fits.open depending on whether this event list
             #  is pointed at a local file or not
             pass_use_fsspec = False if self._local_file else True
@@ -1048,6 +1058,15 @@ class EventList(BaseProduct):
 
         # Now we try to load the requested data into this EventList instance (into memory) if necessary
         if run_load:
+            # Check whether the event list file is LZW-compressed (.Z) and ensure uncompresspy is installed
+            #  so astropy.io.fits can decompress it instead of raising a generic OSError
+            if self.path.lower().endswith(".z") and find_spec("uncompresspy") is None:
+                raise ImportError(
+                    f"Reading LZW-compressed (.Z) event list files ({self.path}) requires the optional "
+                    "dependency 'uncompresspy'. Install it with 'pip install uncompresspy' or "
+                    "'pip install \"xga[wide_product_compatibility]\"'."
+                )
+
             try:
                 # We alter the loading behaviours of astropy fits.open depending on whether this event list
                 #  is pointed at a local file or not

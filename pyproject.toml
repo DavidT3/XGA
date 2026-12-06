@@ -7,7 +7,7 @@ name = "xga"
 dynamic = ["version"]
 description = "Python package to easily generate and analyse X-ray astronomy data products, ideal for investigating large samples."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [{name = "David J Turner", email = "djturner@umbc.edu"}]
 license = "BSD-3-Clause"
 license-files = ["LICENSE"]
@@ -18,7 +18,7 @@ classifiers = [
     "Intended Audience :: Science/Research",
 ]
 dependencies = [
-    "astropy>=6.1.2",
+    "astropy>=7.0.0",
     "numpy>=1.26.4",
     "tqdm>=4.66.4",
     "regions>=0.9",
@@ -35,7 +35,6 @@ dependencies = [
     "fsspec>=2026.9.0",
     "s3fs>=2023.4.0",
     "aiohttp>=3.14.5",
-    "contextlib-chdir; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
@@ -96,7 +95,7 @@ git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--mat
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 src = ["xga"]
 extend-exclude = ["docs"]
 
@@ -148,7 +147,7 @@ extend-immutable-calls = ["astropy.units.Quantity", "astropy.units.quantity.Quan
 "xga/tools/clusters/LT.py" = ["N999"]
 
 [tool.mypy]
-# Setting this to 3.12, despite us aiming for 3.10 in the rest of the pyproject, as it is
+# Setting this to 3.12, despite us aiming for 3.11 in the rest of the pyproject, as it is
 #  the earliest Python version we still support, because otherwise mypy is completely
 #  unable to parse the numpy v2+ stubs
 python_version = "3.12"
