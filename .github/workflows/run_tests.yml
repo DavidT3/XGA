@@ -9,7 +9,7 @@ name: Run XGA Test Suite
 
 # While the CI test pipeline is being dialed in, automatic push and PR-sync triggers are commented out
 #  so tests only run manually via workflow_dispatch or when one of the test-trigger labels
-#  ('run-all-tests', 'run-core-tests', 'run-backend-tests') is added to a pull request
+#  ('run-all-tests', 'run-core-tests', 'run-backend-tests', 'rerun-failed-tests') is added to a pull request
 on:
   # push:
   #   branches:
@@ -22,16 +22,22 @@ on:
       - labeled
   workflow_dispatch:
     inputs:
-      run_core_tests:
-        description: "Run core unit, product, source, sample, and model tests"
+      test_target:
+        description: "Which test groups to execute"
         required: false
-        default: true
-        type: boolean
-      run_backend_generation_tests:
-        description: "Run backend generation, XSPEC fitting, and sourcetools test groups"
-        required: false
-        default: true
-        type: boolean
+        default: "all"
+        type: choice
+        options:
+          - all
+          - failed-only
+          - core-all
+          - backend-all
+          - sas-phot-lc
+          - sas-spec
+          - esass-phot-lc-misc
+          - esass-spec
+          - xspec-fit
+          - sourcetools-physics
       test_data_tag:
         description: "GitHub Release tag hosting the XGA test data tar.gz assets"
         required: false
@@ -54,23 +60,166 @@ env:
   TEST_DATA_TAG: ${{ inputs.test_data_tag || 'test-data-v1' }}
 
 jobs:
+  # Resolve which core Python versions and backend test groups should run based on the workflow_dispatch
+  #  test_target input or the pull_request label ('run-all-tests', 'run-core-tests', 'run-backend-tests',
+  #  or 'rerun-failed-tests'). When 'failed-only' or 'rerun-failed-tests' is selected, this job queries
+  #  the GitHub Actions API for the most recent completed run on the same branch and filters the matrices
+  #  down to only the jobs that failed, timed out, or were cancelled.
+  select-test-groups:
+    name: Select Test Groups
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+       contains(fromJSON('["run-all-tests", "run-core-tests", "run-backend-tests", "rerun-failed-tests"]'), github.event.label.name))
+    outputs:
+      run-core: ${{ steps.resolve.outputs.run_core }}
+      core-matrix: ${{ steps.resolve.outputs.core_matrix }}
+      run-backend: ${{ steps.resolve.outputs.run_backend }}
+      backend-matrix: ${{ steps.resolve.outputs.backend_matrix }}
+    steps:
+      - name: Determine core and backend test matrices
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          LABEL_NAME: ${{ github.event.label.name }}
+          INPUT_TARGET: ${{ inputs.test_target }}
+          REPO: ${{ github.repository }}
+          CUR_RUN_ID: ${{ github.run_id }}
+          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+        run: |
+          python3 - <<'EOF'
+          import json
+          import os
+          import subprocess
+
+          # Define the full set of supported Python versions for core tests and all 6 backend test groups
+          all_core_versions = ["3.11", "3.12", "3.14", "3.15"]
+          all_backend_groups = [
+              {
+                  "name": "sas-phot-lc",
+                  "tests": "find tests/test_generate -name 'test_sas_*.py' ! -name 'test_sas_spec.py' | sort",
+              },
+              {
+                  "name": "sas-spec",
+                  "tests": "echo tests/test_generate/test_sas_spec.py",
+              },
+              {
+                  "name": "esass-phot-lc-misc",
+                  "tests": "find tests/test_generate -name 'test_esass_*.py' ! -name 'test_esass_spec.py' | sort",
+              },
+              {
+                  "name": "esass-spec",
+                  "tests": "echo tests/test_generate/test_esass_spec.py",
+              },
+              {
+                  "name": "xspec-fit",
+                  "tests": "find tests/test_xspec -name 'test_fit_*.py' | sort",
+              },
+              {
+                  "name": "sourcetools-physics",
+                  "tests": "find tests/test_sourcetools -name 'test_*.py' | sort",
+              },
+          ]
+
+          # Map the trigger event (PR label or workflow_dispatch choice) to a normalized target mode
+          event_name = os.environ.get("EVENT_NAME", "")
+          label_name = os.environ.get("LABEL_NAME", "")
+          input_target = os.environ.get("INPUT_TARGET", "") or "all"
+
+          if event_name == "pull_request":
+              label_map = {
+                  "run-all-tests": "all",
+                  "run-core-tests": "core-all",
+                  "run-backend-tests": "backend-all",
+                  "rerun-failed-tests": "failed-only",
+              }
+              target = label_map.get(label_name, "all")
+          else:
+              target = input_target
+
+          selected_core = []
+          selected_backend = []
+
+          if target == "all":
+              selected_core = all_core_versions
+              selected_backend = all_backend_groups
+          elif target == "core-all":
+              selected_core = all_core_versions
+          elif target == "backend-all":
+              selected_backend = all_backend_groups
+          elif target in {g["name"] for g in all_backend_groups}:
+              selected_backend = [g for g in all_backend_groups if g["name"] == target]
+          elif target == "failed-only":
+              # Query the GitHub Actions API for recent completed runs of this workflow on the same branch
+              repo = os.environ["REPO"]
+              branch = os.environ["BRANCH_NAME"]
+              cur_run_id = int(os.environ["CUR_RUN_ID"])
+              runs_cmd = [
+                  "gh",
+                  "api",
+                  f"repos/{repo}/actions/workflows/run_tests.yml/runs?branch={branch}&status=completed&per_page=10",
+              ]
+              runs_data = json.loads(subprocess.check_output(runs_cmd, text=True))
+              prior_runs = [r for r in runs_data.get("workflow_runs", []) if r["id"] != cur_run_id]
+
+              if not prior_runs:
+                  print(f"No prior completed workflow runs found on branch '{branch}'; running all test groups.")
+                  selected_core = all_core_versions
+                  selected_backend = all_backend_groups
+              else:
+                  prev_run_id = prior_runs[0]["id"]
+                  print(f"Inspecting jobs from most recent completed run {prev_run_id} on branch '{branch}'...")
+                  jobs_cmd = ["gh", "api", f"repos/{repo}/actions/runs/{prev_run_id}/jobs?per_page=100"]
+                  jobs_data = json.loads(subprocess.check_output(jobs_cmd, text=True))
+                  failed_conclusions = {"failure", "cancelled", "timed_out"}
+
+                  failed_job_names = {
+                      j["name"]
+                      for j in jobs_data.get("jobs", [])
+                      if j.get("conclusion") in failed_conclusions
+                  }
+                  print(f"Failed/cancelled jobs in run {prev_run_id}: {sorted(failed_job_names)}")
+
+                  # Match core Python version jobs (also mapping a legacy Python 3.10 failure to 3.11)
+                  for ver in all_core_versions:
+                      job_name = f"Core and Product Tests (Python {ver})"
+                      if job_name in failed_job_names or (
+                          ver == "3.11" and "Core and Product Tests (Python 3.10)" in failed_job_names
+                      ):
+                          selected_core.append(ver)
+
+                  # Match backend test group jobs
+                  for grp in all_backend_groups:
+                      job_name = f"Backend Generation and Fitting ({grp['name']})"
+                      if job_name in failed_job_names:
+                          selected_backend.append(grp)
+
+          run_core = "true" if len(selected_core) > 0 else "false"
+          run_backend = "true" if len(selected_backend) > 0 else "false"
+          print(f"Target '{target}' resolved: run_core={run_core} ({selected_core}), "
+                f"run_backend={run_backend} ({[g['name'] for g in selected_backend]})")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out_f:
+              out_f.write(f"run_core={run_core}\n")
+              out_f.write(f"core_matrix={json.dumps(selected_core)}\n")
+              out_f.write(f"run_backend={run_backend}\n")
+              out_f.write(f"backend_matrix={json.dumps(selected_backend)}\n")
+          EOF
+
   # Run core unit, product, source, sample, retrieval, and model tests against the pre-generated xga_output
-  #  dataset across Python 3.10, 3.12, 3.14, and 3.15.
-  #  Triggered manually via workflow_dispatch or by adding 'run-all-tests' or 'run-core-tests' to a PR
-  #  (once automatic triggers are restored, also add: github.event_name == 'push' ||
-  #  (github.event_name == 'pull_request' && github.event.action != 'labeled'))
+  #  dataset across Python 3.11, 3.12, 3.14, and 3.15 (or the subset selected by select-test-groups).
   core-and-product-tests:
     name: Core and Product Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.run_core_tests != false) ||
-      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
-       (github.event.label.name == 'run-all-tests' || github.event.label.name == 'run-core-tests'))
+    needs: [select-test-groups]
+    if: needs.select-test-groups.outputs.run-core == 'true'
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.12", "3.14", "3.15"]
+        python-version: ${{ fromJSON(needs.select-test-groups.outputs.core-matrix) }}
     steps:
       # Remove large pre-installed SDKs on ubuntu-latest (Dotnet, Android, CodeQL, Boost) to free
       #  ~30 GB of runner disk space before pulling the multi-mission Fornax container image and test data
@@ -159,7 +308,7 @@ jobs:
             "${FORNAX_IMAGE}" \
             bash -eo pipefail -c "
               git config --global --add safe.directory /workspace
-              micromamba create -y -n xga-test -c conda-forge python=${{ matrix.python-version }} pip coverage tomli fitsio pyabel
+              micromamba create -y -n xga-test -c conda-forge python=${{ matrix.python-version }} pip coverage fitsio pyabel
               eval \"\$(micromamba shell hook --shell bash)\"
               micromamba activate xga-test
               python -m pip install --no-cache-dir '.[wide_product_compatibility]'
@@ -188,34 +337,19 @@ jobs:
           path: .coverage.core-and-products.py${{ matrix.python-version }}*
           if-no-files-found: ignore
 
-  # Run the SAS, eSASS, XSPEC, and sourcetools generation/fitting test groups across 6 parallel
-  #  runners so each test group finishes well under GitHub Actions' 6-hour per-job timeout.
-  #  Triggered manually via workflow_dispatch or by adding 'run-all-tests' or 'run-backend-tests' to a PR
-  #  (once automatic triggers are restored, also add: github.event_name == 'push' ||)
+  # Run the SAS, eSASS, XSPEC, and sourcetools generation/fitting test groups across up to 6 parallel
+  #  runners (or the subset selected by select-test-groups) so each test group finishes well under
+  #  GitHub Actions' 6-hour per-job timeout.
   backend-generation-and-fitting:
     name: Backend Generation and Fitting (${{ matrix.test-group.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 350
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.run_backend_generation_tests != false) ||
-      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
-       (github.event.label.name == 'run-all-tests' || github.event.label.name == 'run-backend-tests'))
+    needs: [select-test-groups]
+    if: needs.select-test-groups.outputs.run-backend == 'true'
     strategy:
       fail-fast: false
       matrix:
-        test-group:
-          - name: sas-phot-lc
-            tests: "find tests/test_generate -name 'test_sas_*.py' ! -name 'test_sas_spec.py' | sort"
-          - name: sas-spec
-            tests: "echo tests/test_generate/test_sas_spec.py"
-          - name: esass-phot-lc-misc
-            tests: "find tests/test_generate -name 'test_esass_*.py' ! -name 'test_esass_spec.py' | sort"
-          - name: esass-spec
-            tests: "echo tests/test_generate/test_esass_spec.py"
-          - name: xspec-fit
-            tests: "find tests/test_xspec -name 'test_fit_*.py' | sort"
-          - name: sourcetools-physics
-            tests: "find tests/test_sourcetools -name 'test_*.py' | sort"
+        test-group: ${{ fromJSON(needs.select-test-groups.outputs.backend-matrix) }}
     steps:
       # Free runner disk space before pulling the container image and downloading release assets
       - name: Free runner disk space
@@ -318,14 +452,17 @@ jobs:
           path: .coverage.backend.${{ matrix.test-group.name }}*
           if-no-files-found: ignore
 
-  # Download all parallel-mode .coverage.* artifacts produced by the core and backend test jobs,
-  #  combine them into a single coverage database, print a summary report, export coverage.xml,
-  #  and upload the combined coverage report to Codecov
+  # Download all parallel-mode .coverage.* artifacts produced by the core and backend test jobs in the
+  #  current run, backfill any test-group coverage artifacts that were skipped in a targeted/partial run
+  #  from the most recent completed workflow runs on the same branch, combine them into a single coverage
+  #  database, print a summary report, export coverage.xml, and upload the combined report to Codecov
   coverage-report:
     name: Combine Coverage Reports
     runs-on: ubuntu-latest
-    needs: [core-and-product-tests, backend-generation-and-fitting]
-    if: always() && (needs.core-and-product-tests.result == 'success' || needs.backend-generation-and-fitting.result == 'success')
+    needs: [select-test-groups, core-and-product-tests, backend-generation-and-fitting]
+    if: >-
+      always() &&
+      (needs.core-and-product-tests.result == 'success' || needs.backend-generation-and-fitting.result == 'success')
     steps:
       - uses: actions/checkout@v7
       - name: Set up Python
@@ -334,13 +471,100 @@ jobs:
           python-version: "3.12"
       - name: Install coverage
         run: python -m pip install coverage
-      - name: Download coverage artifacts
+      - name: Download coverage artifacts from current run
         uses: actions/download-artifact@v8
         with:
           pattern: coverage-*
           merge-multiple: true
+      # When only a subset of test groups was executed in the current run (e.g. via 'rerun-failed-tests'
+      #  or a targeted workflow_dispatch selection), download any missing coverage-* artifacts from the
+      #  most recent prior completed runs on the same branch so 'coverage combine' and Codecov receive
+      #  the complete suite coverage
+      - name: Backfill missing coverage artifacts from prior runs on branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          CUR_RUN_ID: ${{ github.run_id }}
+          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+        run: |
+          python3 - <<'EOF'
+          import glob
+          import json
+          import os
+          import subprocess
+
+          # Map each expected artifact name to its local .coverage.* glob pattern
+          expected_artifacts = {
+              "coverage-core-and-products-py3.11": ".coverage.core-and-products.py3.11*",
+              "coverage-core-and-products-py3.12": ".coverage.core-and-products.py3.12*",
+              "coverage-core-and-products-py3.14": ".coverage.core-and-products.py3.14*",
+              "coverage-core-and-products-py3.15": ".coverage.core-and-products.py3.15*",
+              "coverage-backend-sas-phot-lc": ".coverage.backend.sas-phot-lc*",
+              "coverage-backend-sas-spec": ".coverage.backend.sas-spec*",
+              "coverage-backend-esass-phot-lc-misc": ".coverage.backend.esass-phot-lc-misc*",
+              "coverage-backend-esass-spec": ".coverage.backend.esass-spec*",
+              "coverage-backend-xspec-fit": ".coverage.backend.xspec-fit*",
+              "coverage-backend-sourcetools-physics": ".coverage.backend.sourcetools-physics*",
+          }
+
+          missing = [
+              art_name
+              for art_name, pattern in expected_artifacts.items()
+              if len(glob.glob(pattern)) == 0
+          ]
+
+          if not missing:
+              print("All expected coverage artifacts are already present from the current run.")
+          else:
+              print(f"Missing coverage artifacts in current run: {missing}")
+              repo = os.environ["REPO"]
+              branch = os.environ["BRANCH_NAME"]
+              cur_run_id = int(os.environ["CUR_RUN_ID"])
+
+              # Query recent completed runs on the same branch from newest to oldest
+              runs_cmd = [
+                  "gh",
+                  "api",
+                  f"repos/{repo}/actions/workflows/run_tests.yml/runs?branch={branch}&status=completed&per_page=10",
+              ]
+              runs_data = json.loads(subprocess.check_output(runs_cmd, text=True))
+              prior_runs = [r for r in runs_data.get("workflow_runs", []) if r["id"] != cur_run_id]
+
+              for run_info in prior_runs:
+                  if not missing:
+                      break
+                  run_id = run_info["id"]
+                  arts_cmd = ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"]
+                  arts_data = json.loads(subprocess.check_output(arts_cmd, text=True))
+                  avail_names = {
+                      a["name"] for a in arts_data.get("artifacts", []) if not a.get("expired", False)
+                  }
+
+                  for art_name in list(missing):
+                      if art_name in avail_names:
+                          print(f"Downloading '{art_name}' from prior run {run_id} on branch '{branch}'...")
+                          dl_cmd = [
+                              "gh",
+                              "run",
+                              "download",
+                              str(run_id),
+                              "--repo",
+                              repo,
+                              "--name",
+                              art_name,
+                              "--dir",
+                              ".",
+                          ]
+                          res = subprocess.run(dl_cmd, check=False)
+                          if res.returncode == 0:
+                              missing.remove(art_name)
+
+              if missing:
+                  print(f"Could not backfill the following artifacts from prior runs: {missing}")
+          EOF
       - name: Combine and report coverage
         run: |
+          ls -la .coverage.* || true
           if compgen -G ".coverage.*" > /dev/null; then
             coverage combine
             coverage report --skip-covered
