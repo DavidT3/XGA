@@ -2001,7 +2001,8 @@ class BaseSource:
                         if cur_cf != ""
                     ]
                 ):
-                    # Defining our XGA spectrum instance
+                    # Defining our XGA spectrum instance with check_exists=False and update_headers=False so
+                    #  reloading existing spectra from inventory.csv incurs no extra disk I/O during source init
                     obj = Spectrum(
                         spec,
                         rmf,
@@ -2024,6 +2025,7 @@ class BaseSource:
                         back_arf,
                         telescope=tel,
                         check_exists=False,
+                        update_headers=False,
                     )
                 else:
                     obj = None

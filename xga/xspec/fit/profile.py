@@ -325,6 +325,11 @@ def single_temp_apec_profile(
                     try:
                         ann_spec.get_results(ann_id, model, "kT", fit_conf)
                     except (ModelNotAssociatedError, FitConfNotAssociatedError):
+                        # Lazily verify that each annulus spectrum's FITS header contains valid relative paths to
+                        #  its RMF, ARF, and background spectrum before queuing the XSPEC script
+                        for spec in spec_objs:
+                            spec.check_spec_headers()
+
                         out_file, script_file, inv_ent = _write_xspec_script(
                             source,
                             file_prefix,
@@ -501,6 +506,13 @@ def single_temp_apec_profile(
                 except (ModelNotAssociatedError, FitConfNotAssociatedError) as err:
                     if source.redshift is None:
                         raise ValueError(f"{source.name} has no redshift and cannot be fitted here.") from err
+
+                    # Lazily verify that every component spectrum across all annuli has valid relative paths in its
+                    #  FITS header before queuing the cross-ARF XSPEC script
+                    for ann_id in ann_spec.annulus_ids:
+                        for oi in oi_combos:
+                            ann_spec.get_spectra(ann_id, oi[0], oi[1]).check_spec_headers()
+
                     out_file, script_file, inv_ent = _write_xspec_script(
                         source,
                         file_prefix,
