@@ -2341,7 +2341,10 @@ class BaseSource:
                     # except so that a source can still be declared if the AnnularSpectra
                     # can't be declared
                     try:
-                        ann_spec_obj = AnnularSpectra(ann_spec_constituents[set_id])
+                        # Pass update_headers=False so reloading existing AnnularSpectra from inventory.csv updates
+                        #  each constituent spectrum's background reference in memory without rewriting FITS headers
+                        #  on disk during source initialization
+                        ann_spec_obj = AnnularSpectra(ann_spec_constituents[set_id], update_headers=False)
 
                         if self._redshift is not None:
                             # If we know the redshift we will add the radii to the annular spectra in proper

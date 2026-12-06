@@ -2425,14 +2425,22 @@ class AnnularSpectra(BaseAggregateProduct):
     A class designed to hold a set of XGA spectra generated in concentric, circular annuli.
 
     :param List[Spectrum] spectra: A list of XGA spectrum objects which make up this set.
+    :param bool update_headers: Controls whether the 'BACKFILE' header keyword in each constituent spectrum FITS
+        file is immediately updated on disk to point to the outermost annulus background spectrum. Defaults to
+        True (used when newly generating annular spectra); set to False when reloading existing spectra from disk
+        so header checks are deferred until XSPEC fitting.
     """
 
-    def __init__(self, spectra: list[Spectrum]) -> None:
+    def __init__(self, spectra: list[Spectrum], update_headers: bool = True) -> None:
         """
         The init method for the AnnularSpectra class, performs checks and organizes the spectra which
         have been passed in, for easy retrieval.
 
         :param List[Spectrum] spectra: A list of the XGA Spectrum objects which make up this set.
+        :param bool update_headers: Controls whether the 'BACKFILE' header keyword in each constituent spectrum FITS
+            file is immediately updated on disk to point to the outermost annulus background spectrum. Defaults to
+            True (used when newly generating annular spectra); set to False when reloading existing spectra from disk
+            so header checks are deferred until XSPEC fitting.
         """
         # Get the unique telescope names associated with the passed spectral components
         all_spec_tels = set([s.telescope for s in spectra])
@@ -2579,11 +2587,16 @@ class AnnularSpectra(BaseAggregateProduct):
         self._storage_key = spec_storage_name
 
         # Now for a very important step, all the constituent spectra need to know that their new background
-        #  spectrum is the one from the outermost annulus. I have added a method to this class to find the correct
-        #  file for an ObsID and instrument, and apparently past me added a property setter to the Spectrum class
-        #  will automatically push the change to the file headers, so that is handy
+        #  spectrum is the one from the outermost annulus. When update_headers is True (newly generated annular
+        #  spectra), the Spectrum.background property setter writes the updated BACKFILE path directly to the FITS
+        #  headers on disk; when update_headers is False (reloading existing annular spectra from inventory.csv or
+        #  constructing synthetic test spectra), we update _back_spec in memory and defer any FITS header disk I/O
+        #  to check_spec_headers() prior to XSPEC fitting
         for s in self.all_spectra:
-            s.background = self.background(s.obs_id, s.instrument)
+            if update_headers:
+                s.background = self.background(s.obs_id, s.instrument)
+            else:
+                s._back_spec = self.background(s.obs_id, s.instrument)
 
         # Setting up attributes that allow for the storage of final fit results within this class, very similar
         #  to how they're stored in a source object. This makes sense here because an AnnularSpectra is an
