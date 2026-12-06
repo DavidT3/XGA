@@ -207,11 +207,11 @@ class Spectrum(BaseProduct):
         self._spec_back_header: FITSHDR | None = None
 
         # Update the SPECTRUM FITS table headers ('RESPFILE', 'ANCRFILE', and 'BACKFILE') with paths relative to the
-        #  spectrum file's directory when update_headers is True (the default for newly generated or directly
-        #  instantiated Spectrum objects). Bulk product loading in BaseSource._existing_xga_products passes
-        #  update_headers=False to avoid disk I/O during source declaration, and XSPEC fitting routines call
-        #  check_spec_headers() lazily prior to fitting.
-        if update_headers:
+        #  spectrum file's directory when update_headers and check_exists are True (the default for newly generated or
+        #  directly instantiated Spectrum objects). Bulk product loading in BaseSource._existing_xga_products and
+        #  synthetic test spectra pass update_headers=False / check_exists=False to avoid disk I/O during declaration,
+        #  and XSPEC fitting routines call check_spec_headers() lazily prior to fitting.
+        if update_headers and check_exists:
             try:
                 self._update_spec_headers("main")
                 self._update_spec_headers("back")

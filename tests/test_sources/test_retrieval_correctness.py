@@ -405,8 +405,9 @@ class TestSpectralRetrieval(unittest.TestCase):
         inn_deg = src.convert_radius(inner_rad, "deg")
         out_deg = src.convert_radius(outer_rad, "deg")
 
-        # Create a synthetic Spectrum with check_exists=False and stub out _update_spec_headers so AnnularSpectra
-        #  can wrap these spectra without attempting to open FITS files on disk
+        # Create a synthetic Spectrum with check_exists=False and update_headers=False, and stub out
+        #  _update_spec_headers for subsequent property setters (such as s.background in AnnularSpectra.__init__),
+        #  so AnnularSpectra can wrap these spectra without attempting to open FITS files on disk
         sp = Spectrum(
             f"/tmp/fake_{telescope}_{obs_id}_{inst}_{out_deg.value:.5f}_spec.fits",
             f"/tmp/fake_{telescope}_{obs_id}_{inst}_rmf.fits",
@@ -427,6 +428,7 @@ class TestSpectralRetrieval(unittest.TestCase):
             False,
             telescope=telescope,
             check_exists=False,
+            update_headers=False,
         )
         sp._update_spec_headers = lambda which_spec: None  # type: ignore[method-assign]
         if annulus_ident is not None:
