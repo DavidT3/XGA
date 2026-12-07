@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64", "setuptools_scm>=8"]
+requires = ["setuptools>=77", "setuptools_scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,18 +7,18 @@ name = "xga"
 dynamic = ["version"]
 description = "Python package to easily generate and analyse X-ray astronomy data products, ideal for investigating large samples."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [{name = "David J Turner", email = "djturner@umbc.edu"}]
-license = {file = "LICENSE"}
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: BSD License",
     "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering :: Astronomy",
     "Intended Audience :: Science/Research",
 ]
 dependencies = [
-    "astropy>=6.1.2",
+    "astropy>=7.0.0",
     "numpy>=1.26.4",
     "tqdm>=4.66.4",
     "regions>=0.9",
@@ -35,7 +35,6 @@ dependencies = [
     "fsspec>=2026.9.0",
     "s3fs>=2023.4.0",
     "aiohttp>=3.14.5",
-    "contextlib-chdir; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
@@ -82,19 +81,21 @@ dev = [
 "Bug Tracker" = "http://github.com/DavidT3/XGA/issues"
 
 [tool.setuptools]
-packages = ["xga"]
 include-package-data = true
 
+[tool.setuptools.packages.find]
+include = ["xga*"]
+
 [tool.setuptools.package-data]
-"xga.files" = ["*"]
-"xga.xspec_scripts" = ["*"]
+"xga" = ["files/*", "xspec_scripts/*"]
 
 [tool.setuptools_scm]
 write_to = "xga/_version.py"
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 src = ["xga"]
 extend-exclude = ["docs"]
 
@@ -146,7 +147,7 @@ extend-immutable-calls = ["astropy.units.Quantity", "astropy.units.quantity.Quan
 "xga/tools/clusters/LT.py" = ["N999"]
 
 [tool.mypy]
-# Setting this to 3.12, despite us aiming for 3.10 in the rest of the pyproject, as it is
+# Setting this to 3.12, despite us aiming for 3.11 in the rest of the pyproject, as it is
 #  the earliest Python version we still support, because otherwise mypy is completely
 #  unable to parse the numpy v2+ stubs
 python_version = "3.12"
@@ -208,4 +209,13 @@ omit = [
     "test_*.py",     # Omits any file starting with test_
     "exceptions.py", # The exceptions file doesn't need coverage information.
     "xga/files/parse_xselect_mdb.py",
+]
+
+# Map container paths (/workspace/xga) and runner checkout paths back to the local xga/ directory
+#  so 'coverage combine' in the coverage-report GitHub Actions job can merge .coverage.* files
+#  generated inside the Fornax Docker container
+[tool.coverage.paths]
+source = [
+    "xga/",
+    "/workspace/xga/",
 ]

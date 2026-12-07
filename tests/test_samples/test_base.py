@@ -25,7 +25,7 @@ class TestBaseSample(unittest.TestCase):
             CLUSTER_SMP["name"].values,
             r500=Quantity(CLUSTER_SMP["r500"].values, "kpc"),
             use_peak=False,
-            search_distance={"erass": Quantity(3.6, "deg")},
+            search_distance={"erass": Quantity(2.9, "deg")},
         )
 
     def test_smp_names(self) -> None:

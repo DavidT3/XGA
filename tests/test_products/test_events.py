@@ -6,6 +6,7 @@ import os
 import unittest
 from collections.abc import Callable
 from typing import Any
+from unittest.mock import patch
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -553,6 +554,14 @@ class TestEventListLocalLoad(unittest.TestCase):
         #     msg="EventList does not have .not_usable_reasons set to ['ProductPathDoesNotExist'] when the file "
         #     "path does not exist.",
         # )
+
+    def test_missing_uncompresspy_raises_importerror(self) -> None:
+        """Checks that opening a .Z event list without uncompresspy installed raises an informative ImportError."""
+        # Point EventList at a .Z compressed path while simulating uncompresspy not being installed
+        rosat_z_path = os.path.join(S3_ROOT, "rosat/data/pspc/processed_data/900000/rp900029a02/rp900029a02_bas.fits.Z")
+        with patch("xga.products.events.find_spec", return_value=None):
+            with self.assertRaisesRegex(ImportError, "uncompresspy"):
+                EventList(rosat_z_path)
 
 
 if __name__ == "__main__":

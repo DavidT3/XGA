@@ -51,9 +51,6 @@ If using Conda or Mamba, you can create a fresh environment and then install XGA
     conda activate <YOUR ENVIRONMENT NAME GOES HERE>
     pip install xga
 
-.. important::
-    For Python 3.10 and earlier, the optional dependency `contextlib-chdir <https://pypi.org/project/contextlib-chdir/>`_ must be installed.
-
 Required Dependencies
 ---------------------
 

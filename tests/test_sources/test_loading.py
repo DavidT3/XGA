@@ -142,7 +142,7 @@ class TestProductLoading(unittest.TestCase):
             r500=Quantity(500, "kpc"),
             name=SRC_INFO["name"],
             use_peak=False,
-            search_distance={"erass": Quantity(3.6, "deg")},
+            search_distance={"erass": Quantity(2.9, "deg")},
             load_profiles=False,
         )
 
@@ -177,7 +177,7 @@ class TestProductLoading(unittest.TestCase):
             r500=Quantity(500, "kpc"),
             name=SRC_INFO["name"],
             use_peak=False,
-            search_distance={"erass": Quantity(3.6, "deg")},
+            search_distance={"erass": Quantity(2.9, "deg")},
             load_profiles=False,
         )
 

@@ -146,7 +146,7 @@ class TestPhotometricRetrieval(unittest.TestCase):
     @require_esass
     def test_erass_multi_tile_real_image_retrieval(self) -> None:
         """Test real eRASS image retrieval when 3 sky tiles are loaded."""
-        # Retrieve the shared eRASS test GalaxyCluster (which loads 3 sky tiles via the 3.6 deg search distance)
+        # Retrieve the shared eRASS test GalaxyCluster (which loads 3 sky tiles via the 2.9 deg search distance)
         src = get_test_source("erass")
         self.assertGreater(len(src.obs_ids["erass"]), 1)
 
@@ -405,13 +405,13 @@ class TestSpectralRetrieval(unittest.TestCase):
         inn_deg = src.convert_radius(inner_rad, "deg")
         out_deg = src.convert_radius(outer_rad, "deg")
 
-        # Create a synthetic Spectrum with check_exists=False and stub out _update_spec_headers so AnnularSpectra
-        #  can wrap these spectra without attempting to open FITS files on disk
+        # Create a synthetic Spectrum with check_exists=False and update_headers=False so no FITS files are
+        #  accessed or modified on disk during retrieval tests
         sp = Spectrum(
             f"/tmp/fake_{telescope}_{obs_id}_{inst}_{out_deg.value:.5f}_spec.fits",
             f"/tmp/fake_{telescope}_{obs_id}_{inst}_rmf.fits",
             f"/tmp/fake_{telescope}_{obs_id}_{inst}_arf.fits",
-            __file__,
+            f"/tmp/fake_{telescope}_{obs_id}_{inst}_back.fits",
             src.ra_dec,
             inn_deg,
             out_deg,
@@ -427,8 +427,8 @@ class TestSpectralRetrieval(unittest.TestCase):
             False,
             telescope=telescope,
             check_exists=False,
+            update_headers=False,
         )
-        sp._update_spec_headers = lambda which_spec: None  # type: ignore[method-assign]
         if annulus_ident is not None:
             sp.annulus_ident = annulus_ident
         if set_ident is not None:
@@ -650,7 +650,7 @@ class TestSpectralRetrieval(unittest.TestCase):
                         set_ident=11111,
                     )
                     xmm_specs.append(sp)
-        xmm_ann = AnnularSpectra(xmm_specs)
+        xmm_ann = AnnularSpectra(xmm_specs, update_headers=False)
         src.update_products(xmm_ann, update_inv=False)
 
         # eRASS AnnularSpectra stored with obs_id='combined', instrument='combined'
@@ -667,7 +667,7 @@ class TestSpectralRetrieval(unittest.TestCase):
                 set_ident=22222,
             )
             ero_specs.append(sp)
-        ero_ann = AnnularSpectra(ero_specs)
+        ero_ann = AnnularSpectra(ero_specs, update_headers=False)
         src.update_products(ero_ann, update_inv=False)
 
         # Verify retrieval of both XMM and eRASS AnnularSpectra by annular boundary radii and by set_id
@@ -1254,7 +1254,7 @@ class TestProfileRetrieval(unittest.TestCase):
                 set_ident=33333,
             )
             ero_specs.append(sp)
-        ero_ann = AnnularSpectra(ero_specs)
+        ero_ann = AnnularSpectra(ero_specs, update_headers=False)
         src.update_products(ero_ann, update_inv=False)
 
         # Construct and register synthetic projected temperature, 3D temperature, metallicity, and APEC normalisation
@@ -1487,7 +1487,7 @@ class TestProfileRetrieval(unittest.TestCase):
             )
             for i in range(len(ann_bounds) - 1)
         ]
-        ero_ann = AnnularSpectra(ero_specs)
+        ero_ann = AnnularSpectra(ero_specs, update_headers=False)
         src.update_products(ero_ann, update_inv=False)
 
         apec_norm = self._register_profile(

@@ -461,6 +461,11 @@ def _spec_obj_setup(
             f"There are no matching spectra for {source.name} object, you need to generate them first!"
         )
 
+    # Lazily verify that each spectrum's FITS header ('RESPFILE', 'ANCRFILE', 'BACKFILE') contains valid relative
+    #  paths to its RMF, ARF, and background spectrum before XSPEC attempts to load it
+    for spec in spec_objs:
+        spec.check_spec_headers()
+
     # Turn spectra paths into TCL style list for substitution into template
     specs = "{" + " ".join([spec.path for spec in spec_objs]) + "}"
 

@@ -603,16 +603,33 @@ def _initialise_xga() -> None:
 
     # The default behaviour for the generation of new configuration files is to set the num_cores entry to 'auto',
     #  though that isn't a given with older configuration files - as such we check and don't assume it will be there.
-    #  If the num_cores keyword is present and ISN'T auto then we use the user specified core count
+    #  Because ConfigParser reads all configuration entries as strings, we first check whether a non-'auto' num_cores
+    #  entry can be converted to a positive integer; if not, we warn the user and fall back to 'auto'.
+    if "num_cores" in xga_conf["XGA_SETUP"] and xga_conf["XGA_SETUP"]["num_cores"] != "auto":
+        try:
+            parsed_cores = int(xga_conf["XGA_SETUP"]["num_cores"])
+            if parsed_cores < 1:
+                raise ValueError("num_cores must be at least 1")
+            xga_conf["XGA_SETUP"]["num_cores"] = parsed_cores
+        except (ValueError, TypeError):
+            warn(
+                "The 'num_cores' entry ({}) in the configuration file is not valid, it should either be an integer or "
+                "auto; here we default to 'auto'.".format(xga_conf["XGA_SETUP"]["num_cores"]),
+                stacklevel=2,
+            )
+            xga_conf["XGA_SETUP"]["num_cores"] = "auto"
+
+    # If the num_cores keyword is present and was validated as an integer above, we use the user-specified core count
     if "num_cores" in xga_conf["XGA_SETUP"] and xga_conf["XGA_SETUP"]["num_cores"] != "auto":
         # If the user has set a number of cores in the config file then we'll use that.
-        NUM_CORES = int(xga_conf["XGA_SETUP"]["num_cores"])
+        NUM_CORES = xga_conf["XGA_SETUP"]["num_cores"]
     # In this case though the user has not specified a number of cores to use thus we will use 90% of the available
     #  cores on the system
     else:
         # Going to allow multi-core processing to use 90% of available cores by default, but
-        # this can be over-ridden in individual SAS calls.
-        NUM_CORES = max(int(np.floor((os.cpu_count() or 1) * 0.9)), 1)  # Makes sure that at least one core is used
+        #  this can be over-ridden in individual SAS calls.
+        #  Make sure that at least one core is used
+        NUM_CORES = max(int(np.floor((os.cpu_count() or 1) * 0.9)), 1)
     # ------------------------------------------------------------------------------------------
 
     # Firstly, we check if the entries in the general XGA configuration section are valid - the output path is the
@@ -623,21 +640,6 @@ def _initialise_xga() -> None:
             "The 'xga_save_path' entry is currently '/this/is/required/xga_output/', which at one point"
             " was the default entry in new configuration files; please change it before proceeding."
         )
-
-    # Optionally, there can be a num_cores entry in the overall settings section, and if there is we check that it is
-    #  a valid value - though we don't throw an error if it isn't, we just default to XGA automatically determining
-    #  the number of cores to use.
-    if (
-        "num_cores" in xga_conf["XGA_SETUP"]
-        and xga_conf["XGA_SETUP"]["num_cores"] != "auto"
-        and not isinstance(xga_conf["XGA_SETUP"]["num_cores"], int)
-    ):
-        warn(
-            "The 'num_cores' entry ({}) in the configuration file is not valid, it should either be an integer or "
-            "auto; here we default to 'auto'.".format(xga_conf["XGA_SETUP"]["num_cores"]),
-            stacklevel=2,
-        )
-        xga_conf["XGA_SETUP"]["num_cores"] = "auto"
 
     # Now we check the telescope-specific sections
     for tel in TELESCOPES:

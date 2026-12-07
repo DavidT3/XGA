@@ -1,6 +1,6 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 4/27/26, 12:08 PM. Copyright (c) The Contributors.
-"""Utility decorators for skipping unit tests when external mission software backends are unavailable."""
+#  Last modified by David J Turner (djturner@umbc.edu) 12/5/26, 12:45 PM. Copyright (c) The Contributors.
+"""Utility decorators for the XGA unit test suite."""
 
 import unittest
 from collections.abc import Callable

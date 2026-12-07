@@ -8,16 +8,18 @@
 # The overall name of the action
 name: Publish XGA to real PyPI, triggered on creation of release
 
-# This action triggers when there is a release to the repo, but only when the release is published
+# This action triggers only when a full (non-prerelease) GitHub release is published
 on:
   release:
-      types: [published]
+    types: [released]
 
 # Now the actual jobs we want the action to do are setup
 jobs:
   # The only job in this action, building and publishing the XGA Python module
   build-n-publish:
     name: Build and publish XGA
+    # Only build and publish to PyPI for version releases (tags starting with 'v'), ignoring non-version releases such as test data assets
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.event.release.tag_name, 'v')
     # The build/publishing process runs on the latest Ubuntu - not super important what this is for this use case, so long as its not Windows
     runs-on: ubuntu-latest
 

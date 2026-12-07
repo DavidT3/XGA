@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/2/26, 10:29 AM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/3/26, 8:54 AM. Copyright (c) The Contributors.
 """Shared test fixtures, paths, and factory functions for the XGA test suite."""
 
 import os
@@ -12,18 +12,14 @@ from xga import OUTPUT
 from xga.samples import ClusterSample
 from xga.sources import GalaxyCluster
 
+# We explicitly import these with an alias to stop ruff getting mad that they aren't used in this file
 from .source_info import (
     EXPECTED_ERO_OBS as EXPECTED_ERO_OBS,
 )
 from .source_info import (
     EXPECTED_XMM_OBS as EXPECTED_XMM_OBS,
 )
-from .source_info import (
-    SRC_INFO as SRC_INFO,
-)
-from .source_info import (
-    SUPP_SRC_INFO as SUPP_SRC_INFO,
-)
+from .source_info import SRC_INFO, SUPP_SRC_INFO
 
 MISC_OUTPUT_TESTS = os.path.join(OUTPUT, "test_figures")
 os.makedirs(MISC_OUTPUT_TESTS, exist_ok=True)
@@ -64,7 +60,7 @@ def get_test_source(
     :param bool shared: Whether to return a shared (cached) instance or a fresh one.
     :param bool load_fits: Only applied if shared=False, and controls whether the fresh GalaxyCluster
         instance is set to load existing XSPEC fit information from disk.
-    :param bool multi_tile_erass: If True, pass a 3.6 deg eRASS search distance when eRASS is used so 3 sky tiles
+    :param bool multi_tile_erass: If True, pass a 2.9 deg eRASS search distance when eRASS is used so 3 sky tiles
         are loaded; if False, use the default search distance so only 1 sky tile is loaded.
     :return: The requested source.
     :rtype: GalaxyCluster
@@ -93,9 +89,14 @@ def get_test_source(
     else:
         raise TypeError(f"telescope must be a string or list of strings, not {type(telescope)}")
 
-    # Configure the eRASS search distance depending on whether multiple sky tiles or a single tile are requested
+    # Configure the eRASS search distance depending on whether multiple sky tiles or a single tile are requested.
+    #  We use 2.9 deg (rather than the full 3.6 deg skytile width used when downloading the test archive) because
+    #  for 1eRASS_J150407.6-024816 the 3 skytiles with actual source coverage (227093 at 0.51 deg, 224093 at
+    #  2.54 deg, and 227090 at 2.84 deg) all lie within 2.9 deg, while the 2 non-overlapping neighbouring tiles
+    #  (227096 at 3.23 deg and 230093 at 3.47 deg) are excluded up front — avoiding wasted exposure map generation
+    #  for tiles that obs_check would immediately disassociate
     uses_erass = tel_arg is None or tel_arg == "erass" or (isinstance(tel_arg, list) and "erass" in tel_arg)
-    search_dist = {"erass": Quantity(3.6, "deg")} if (multi_tile_erass and uses_erass) else None
+    search_dist = {"erass": Quantity(2.9, "deg")} if (multi_tile_erass and uses_erass) else None
 
     # Construct the cache key from the normalised telescope selection and multi-tile flag
     if tel_arg is None:
@@ -155,7 +156,11 @@ def get_test_sample(telescope: str = "all", shared: bool = True, load_fits: bool
     if shared and telescope in _CACHED_SAMPLES:
         return _CACHED_SAMPLES[telescope]
 
-    # Otherwise we set up the requested ClusterSample instance for testing
+    # Otherwise we set up the requested ClusterSample instance for testing.
+    #  As in get_test_source, we use a 2.9 deg eRASS search distance so that 1eRASS_J150407.6-024816 matches all 3
+    #  of its valid overlapping skytiles (227093, 224093, 227090) without generating exposure maps for distant
+    #  non-overlapping skytiles beyond 2.9 deg, while A3158 still matches 3 initial skytiles (057144, 052144,
+    #  058141) of which 2 are disassociated by obs_check (reducing A3158 from 6 pre-cleaning tiles to 3)
     if telescope == "all":
         smp = ClusterSample(
             CLUSTER_SMP["ra"].to_numpy(),
@@ -164,7 +169,7 @@ def get_test_sample(telescope: str = "all", shared: bool = True, load_fits: bool
             CLUSTER_SMP["name"].to_numpy(),
             r500=Quantity(CLUSTER_SMP["r500"].to_numpy(), "kpc"),
             use_peak=False,
-            search_distance={"erass": Quantity(3.6, "deg")},
+            search_distance={"erass": Quantity(2.9, "deg")},
             load_fits=load_fits,
         )
     elif telescope == "xmm":
@@ -187,7 +192,7 @@ def get_test_sample(telescope: str = "all", shared: bool = True, load_fits: bool
             r500=Quantity(CLUSTER_SMP["r500"].to_numpy(), "kpc"),
             use_peak=False,
             telescope="erass",
-            search_distance={"erass": Quantity(3.6, "deg")},
+            search_distance={"erass": Quantity(2.9, "deg")},
             load_fits=load_fits,
         )
     else:

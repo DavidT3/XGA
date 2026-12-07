@@ -6,22 +6,10 @@ but more generic NullSource. All the central logic for setting up, interacting w
 is set up here.
 """
 
-from xga.products.housekeeping import BadPixels, MissionAttitude, MissionMask
-
-try:
-    # Python 3.11+ natively includes chdir in contextlib
-    from contextlib import chdir as ctxlib_chdir
-except ImportError:
-    # Fallback for Python 3.10 and below
-    try:
-        from contextlib_chdir import chdir as ctxlib_chdir  # type: ignore[no-redef]
-    except ImportError as err:
-        raise ImportError(
-            "The optional dependency 'contextlib-chdir' is required to run XGA on this version of Python."
-        ) from err
 import gc
 import os
 import pickle
+from contextlib import chdir as ctxlib_chdir
 from copy import deepcopy
 from glob import glob
 from shutil import copyfile, move
@@ -78,6 +66,7 @@ from xga.products import (
     Spectrum,
 )
 from xga.products.download import download_products
+from xga.products.housekeeping import BadPixels, MissionAttitude, MissionMask
 from xga.products.lightcurve import AggregateLightCurve, LightCurve
 from xga.sourcetools import ang_to_rad, nh_lookup, rad_to_ang, separation_match
 from xga.sourcetools.match import _dist_from_source, census_match
@@ -2001,7 +1990,8 @@ class BaseSource:
                         if cur_cf != ""
                     ]
                 ):
-                    # Defining our XGA spectrum instance
+                    # Defining our XGA spectrum instance with check_exists=False and update_headers=False so
+                    #  reloading existing spectra from inventory.csv incurs no extra disk I/O during source init
                     obj = Spectrum(
                         spec,
                         rmf,
@@ -2024,6 +2014,7 @@ class BaseSource:
                         back_arf,
                         telescope=tel,
                         check_exists=False,
+                        update_headers=False,
                     )
                 else:
                     obj = None
@@ -2350,7 +2341,10 @@ class BaseSource:
                     # except so that a source can still be declared if the AnnularSpectra
                     # can't be declared
                     try:
-                        ann_spec_obj = AnnularSpectra(ann_spec_constituents[set_id])
+                        # Pass update_headers=False so reloading existing AnnularSpectra from inventory.csv updates
+                        #  each constituent spectrum's background reference in memory without rewriting FITS headers
+                        #  on disk during source initialization
+                        ann_spec_obj = AnnularSpectra(ann_spec_constituents[set_id], update_headers=False)
 
                         if self._redshift is not None:
                             # If we know the redshift we will add the radii to the annular spectra in proper

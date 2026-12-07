@@ -1,9 +1,10 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 5/8/26, 5:49 PM. Copyright (c) The Contributors.
-"""Tests for XGA's eSASS light curve generation wrapper functions."""
+#  Last modified by David J Turner (djturner@umbc.edu) 12/5/26, 12:45 PM. Copyright (c) The Contributors.
+"""Tests for XGA's eSASS light curve generation wrapper functions and resulting LightCurve views."""
 
 import unittest
 
+import matplotlib.pyplot as plt
 from astropy.units import Quantity
 
 from xga.exceptions import NoProductAvailableError
@@ -12,6 +13,7 @@ from xga.products.lightcurve import LightCurve
 
 from .. import get_test_source
 from ..utils import require_esass
+from . import check_lightcurve_and_aggregate_views
 
 
 class TestEsassLcFuncs(unittest.TestCase):
@@ -26,6 +28,10 @@ class TestEsassLcFuncs(unittest.TestCase):
         #  retrieved in these tests.
         cls.lc_lo_en = Quantity(0.5, "keV")
         cls.lc_hi_en = Quantity(2.0, "keV")
+
+    def tearDown(self) -> None:
+        """Close any open matplotlib figures after each test."""
+        plt.close("all")
 
     @require_esass
     def test_srctool_lightcurve_combine_insts_f_combine_obs_f(self) -> None:
@@ -54,6 +60,19 @@ class TestEsassLcFuncs(unittest.TestCase):
             # Might as well test the energy bounds as well
             assert cur_lc.energy_bounds[0] == self.lc_lo_en
             assert cur_lc.energy_bounds[1] == self.lc_hi_en
+
+        # Retrieve all individual per-ObsID, per-TM eROSITA light curves and verify LightCurve.get_view
+        #  and AggregateLightCurve.get_view (including one_tick_per_chunk options and validation)
+        all_lcs = self.src.get_lightcurves(
+            "r500",
+            lo_en=self.lc_lo_en,
+            hi_en=self.lc_hi_en,
+            telescope="erass",
+            pattern=None,
+        )
+        if isinstance(all_lcs, LightCurve):
+            all_lcs = [all_lcs]
+        check_lightcurve_and_aggregate_views(self, all_lcs, "erass")
 
     @require_esass
     def test_srctool_lightcurve_combine_insts_t_combine_obs_f(self) -> None:
