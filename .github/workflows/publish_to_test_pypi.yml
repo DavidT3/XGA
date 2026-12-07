@@ -13,15 +13,19 @@
 # The overall name of the action
 name: Publish XGA to test PyPI, triggered on creation of tags
 
-# This action triggers when there is a push to the repo
-on: push
+# This action triggers only when a version tag (v[0-9]*) is pushed to the repo, preventing skipped workflow runs on
+#  regular branch pushes or non-version tags such as test-data-*
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
 
 # Now the actual jobs we want the action to do are setup
 jobs:
   # The only job in this action, building and publishing the XGA Python module
   build-n-publish:
     name: Build and publish XGA
-    # I actually only want to run this one if the pushed commit has a version tag (v*) - I will only do this for new versions of the module
+    # Belt-and-braces check that the pushed ref is a version tag (v*)
     if: startsWith(github.ref, 'refs/tags/v')
     # The build/publishing process runs on the latest version of Ubuntu - not super important what this is for this use case, so long as its not Windows
     runs-on: ubuntu-latest
