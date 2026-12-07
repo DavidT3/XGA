@@ -22,10 +22,17 @@ _XSPEC_MODELDATA_DIR="/shared-storage/support-data/heasoft-6.36/spectral/modelDa
 mkdir -p "$_XSPEC_MODELDATA_DIR" 2>/dev/null || true
 for _apec_file in apec_v3.1.3_coco.fits apec_v3.1.3_line.fits; do
     if [ -d "$_XSPEC_MODELDATA_DIR" ] && [ ! -f "$_XSPEC_MODELDATA_DIR/$_apec_file" ]; then
-        echo "Downloading XSPEC modelData file $_apec_file from HEASARC..."
-        curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
-            "https://heasarc.gsfc.nasa.gov/FTP/software/xspec/spectral/modelData/$_apec_file" \
-            -o "$_XSPEC_MODELDATA_DIR/$_apec_file"
+        # Prefer copying the APEC table from the cached /ci-assets mount if present; fall back to
+        #  downloading directly from HEASARC when running outside the GitHub Actions cache setup
+        if [ -f "/ci-assets/$_apec_file" ]; then
+            echo "Copying cached XSPEC modelData file $_apec_file from /ci-assets..."
+            cp "/ci-assets/$_apec_file" "$_XSPEC_MODELDATA_DIR/$_apec_file"
+        else
+            echo "Downloading XSPEC modelData file $_apec_file from HEASARC..."
+            curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+                "https://heasarc.gsfc.nasa.gov/FTP/software/xspec/spectral/modelData/$_apec_file" \
+                -o "$_XSPEC_MODELDATA_DIR/$_apec_file"
+        fi
     fi
 done
 unset _XSPEC_MODELDATA_DIR _apec_file

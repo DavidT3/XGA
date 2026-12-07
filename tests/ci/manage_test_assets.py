@@ -3,7 +3,6 @@
 """Utilities for packaging slimmed XGA test data archives and extracting them in CI."""
 
 import argparse
-import os
 import tarfile
 from pathlib import Path
 
@@ -138,8 +137,7 @@ def package_assets(
 
 def _safe_extract_tar(tar_path: Path, dest_dir: Path) -> None:
     """
-    Safely extract a ``.tar.gz`` archive into ``dest_dir`` after validating that all member paths stay
-    within ``dest_dir``.
+    Safely extract a ``.tar.gz`` archive into ``dest_dir`` using Python's ``data`` extraction filter.
 
     :param Path tar_path: Path to the ``.tar.gz`` archive.
     :param Path dest_dir: Destination directory for extraction.
@@ -148,13 +146,10 @@ def _safe_extract_tar(tar_path: Path, dest_dir: Path) -> None:
     dest_dir.mkdir(parents=True, exist_ok=True)
     resolved_dest = dest_dir.resolve()
 
-    # Verify that every member inside the tarball resolves within dest_dir before extracting
-    #  to guard against path-traversal entries (such as '../'), and use Python's 'data' filter
+    # Extract in a single streaming pass using Python's 'data' filter (PEP 706), which rejects path-traversal
+    #  entries ('../'), absolute paths, and symlinks pointing outside the destination directory without
+    #  decompressing the gzip stream twice via a separate tar.getmembers() pre-scan
     with tarfile.open(tar_path, "r:gz") as tar:
-        for member in tar.getmembers():
-            member_target = (resolved_dest / member.name).resolve()
-            if os.path.commonpath([str(resolved_dest), str(member_target)]) != str(resolved_dest):
-                raise ValueError(f"Refusing to extract unsafe tar member path: {member.name}")
         tar.extractall(path=resolved_dest, filter="data")
 
 
