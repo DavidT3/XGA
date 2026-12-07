@@ -12,7 +12,8 @@ from xga.generate.esass.lightcurve import srctool_lightcurve
 from xga.products.lightcurve import LightCurve
 
 from .. import get_test_source
-from ..utils import check_lightcurve_and_aggregate_views, require_esass
+from ..utils import require_esass
+from . import check_lightcurve_and_aggregate_views
 
 
 class TestEsassLcFuncs(unittest.TestCase):

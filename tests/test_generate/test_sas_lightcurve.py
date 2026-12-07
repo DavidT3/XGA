@@ -11,7 +11,8 @@ from xga.generate.sas.lightcurve import evselect_lightcurve
 from xga.products.lightcurve import LightCurve
 
 from .. import get_test_source
-from ..utils import check_lightcurve_and_aggregate_views, require_sas
+from ..utils import require_sas
+from . import check_lightcurve_and_aggregate_views
 
 
 class TestSasLcFuncs(unittest.TestCase):
