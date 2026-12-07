@@ -14,6 +14,8 @@ from warnings import warn
 import numpy as np
 from astropy.io import fits
 from astropy.units import Quantity, Unit, UnitConversionError
+
+# TODO: Migrate all fitsio usage in this module to astropy.io.fits (see issue #1480)
 from fitsio import FITS, FITSHDR, hdu, read, read_header
 from matplotlib import legend_handler
 from matplotlib import pyplot as plt
@@ -72,8 +74,8 @@ class Spectrum(BaseProduct):
     :param bool update_headers: Controls whether the SPECTRUM FITS table headers ('RESPFILE', 'ANCRFILE', and
         'BACKFILE') are updated with relative paths to the associated RMF, ARF, and background spectrum files on
         instantiation. Default is True (so newly generated and user-declared spectra have their headers updated),
-        whereas internal bulk reloading from inventory files passes False and relies on lazy header verification
-        prior to XSPEC fitting.
+        whereas XGA source/sample declaration when loading existing products from inventory files passes False and
+        relies on lazy header verification prior to XSPEC fitting.
     """
 
     def __init__(
@@ -134,8 +136,8 @@ class Spectrum(BaseProduct):
         :param bool update_headers: Controls whether the SPECTRUM FITS table headers ('RESPFILE', 'ANCRFILE', and
             'BACKFILE') are updated with relative paths to the associated RMF, ARF, and background spectrum files on
             instantiation. Default is True (so newly generated and user-declared spectra have their headers updated),
-            whereas internal bulk reloading from inventory files passes False and relies on lazy header verification
-            prior to XSPEC fitting.
+            whereas XGA source/sample declaration when loading existing products from inventory files passes False and
+            relies on lazy header verification prior to XSPEC fitting.
         """
         super().__init__(
             path, obs_id, instrument, stdout_str, stderr_str, gen_cmd, telescope=telescope, check_exists=check_exists
@@ -163,7 +165,7 @@ class Spectrum(BaseProduct):
             self._usable = False
             self._why_unusable.append("BackSpecPathDoesNotExist")
 
-        if b_rmf_path != "" and os.path.exists(b_rmf_path):
+        if b_rmf_path != "" and (not check_exists or os.path.exists(b_rmf_path)):
             self._back_rmf: str | None = b_rmf_path
         elif b_rmf_path == "":
             self._back_rmf = None
@@ -199,6 +201,8 @@ class Spectrum(BaseProduct):
         else:
             self._shape = "elliptical"
 
+        # TODO: Remove fitsio (FITSHDR / read_header / read) and migrate all FITS handling to astropy.io.fits
+        #  (see issue #1480)
         # Initialise the cached header attributes before potentially updating the SPECTRUM FITS headers so that
         #  _update_spec_headers can safely invalidate any cached header state whenever it modifies the file on disk
         self._prim_spec_header: FITSHDR | None = None
@@ -208,9 +212,10 @@ class Spectrum(BaseProduct):
 
         # Update the SPECTRUM FITS table headers ('RESPFILE', 'ANCRFILE', and 'BACKFILE') with paths relative to the
         #  spectrum file's directory when update_headers and check_exists are True (the default for newly generated or
-        #  directly instantiated Spectrum objects). Bulk product loading in BaseSource._existing_xga_products and
-        #  synthetic test spectra pass update_headers=False / check_exists=False to avoid disk I/O during declaration,
-        #  and XSPEC fitting routines call check_spec_headers() lazily prior to fitting.
+        #  directly instantiated Spectrum objects). XGA source/sample declaration when loading existing products in
+        #  BaseSource._existing_xga_products and synthetic test spectra pass update_headers=False / check_exists=False
+        #  to avoid disk I/O during declaration, and XSPEC fitting routines call check_spec_headers() lazily prior to
+        #  fitting.
         if update_headers and check_exists:
             try:
                 self._update_spec_headers("main")
@@ -363,12 +368,12 @@ class Spectrum(BaseProduct):
         # This function is meant for internal use only, so I won't check that the passed-in file paths
         #  actually exist. This will have been checked already
         if which_spec == "main" and self.usable:
-            # Currently having to use astropy's fits interface, I don't really want to because of risk of segfaults
+            # Open the main spectrum FITS file in in-place update mode via astropy.io.fits
             with fits.open(self._path, mode="update") as spec_fits:
-                # I delete the headers first, as I've found issues with XSPEC not being able to read the
-                #  path if the SAS version I'm using adds entries for the headers before I do. See issue #745
-                # Do have to check that the offending headers are actually present, as they won't be introduced by
-                #  all versions of SAS
+                # Delete any existing RESPFILE, ANCRFILE, and BACKFILE cards before writing new ones, as XSPEC can
+                #  fail to parse the path if an earlier mission pipeline task (such as SAS specgroup) inserted its own
+                #  header entries first (see issue #745). We check for each keyword individually because not all
+                #  mission pipelines or SAS versions populate them beforehand
                 if "RESPFILE" in spec_fits["SPECTRUM"].header:
                     del spec_fits["SPECTRUM"].header["RESPFILE"]
                 if "ANCRFILE" in spec_fits["SPECTRUM"].header:
@@ -376,26 +381,42 @@ class Spectrum(BaseProduct):
                 if "BACKFILE" in spec_fits["SPECTRUM"].header:
                     del spec_fits["SPECTRUM"].header["BACKFILE"]
 
-                # Write the response and background file paths relative to the directory containing the spectrum file
-                spec_fits["SPECTRUM"].header["RESPFILE"] = self._rel_spec_path(self._path, self._rmf)
-                spec_fits["SPECTRUM"].header["ANCRFILE"] = self._rel_spec_path(self._path, self._arf)
-                spec_fits["SPECTRUM"].header["BACKFILE"] = self._rel_spec_path(self._path, self._back_spec)
+                # Write each non-empty response and background file path relative to the directory containing the
+                #  spectrum file so the spectrum remains portable across machines, containers, and directory moves
+                if self._rmf != "":
+                    spec_fits["SPECTRUM"].header["RESPFILE"] = self._rel_spec_path(self._path, self._rmf)
+                if self._arf != "":
+                    spec_fits["SPECTRUM"].header["ANCRFILE"] = self._rel_spec_path(self._path, self._arf)
+                if self._back_spec != "":
+                    spec_fits["SPECTRUM"].header["BACKFILE"] = self._rel_spec_path(self._path, self._back_spec)
 
-            # Invalidate any cached SPECTRUM table header so subsequent accesses re-read the updated header
+            # Invalidate the cached main SPECTRUM table header so subsequent accesses (such as self.header) re-read
+            #  the updated header from disk rather than returning stale pre-update values
             self._spec_spec_header = None
 
-        elif which_spec == "back" and self.usable and (self._back_rmf is not None or self._back_arf is not None):
+        # When updating the background spectrum FITS file, only open and modify it if a background RMF or ARF has
+        #  actually been associated with this Spectrum (and the background spectrum path itself is non-empty)
+        elif (
+            which_spec == "back"
+            and self.usable
+            and self._back_spec != ""
+            and (self._back_rmf is not None or self._back_arf is not None)
+        ):
             with fits.open(self._back_spec, mode="update") as spec_fits:
-                if self._back_rmf is not None:
+                # Remove any pre-existing RESPFILE card on the background SPECTRUM table and write the path to the
+                #  background RMF relative to the directory containing the background spectrum file
+                if self._back_rmf is not None and self._back_rmf != "":
                     if "RESPFILE" in spec_fits["SPECTRUM"].header:
                         del spec_fits["SPECTRUM"].header["RESPFILE"]
                     spec_fits["SPECTRUM"].header["RESPFILE"] = self._rel_spec_path(self._back_spec, self._back_rmf)
-                if self._back_arf is not None:
+                # Remove any pre-existing ANCRFILE card on the background SPECTRUM table and write the path to the
+                #  background ARF relative to the directory containing the background spectrum file
+                if self._back_arf is not None and self._back_arf != "":
                     if "ANCRFILE" in spec_fits["SPECTRUM"].header:
                         del spec_fits["SPECTRUM"].header["ANCRFILE"]
                     spec_fits["SPECTRUM"].header["ANCRFILE"] = self._rel_spec_path(self._back_spec, self._back_arf)
 
-            # Invalidate any cached background SPECTRUM table header
+            # Invalidate the cached background SPECTRUM table header so subsequent accesses re-read the updated file
             self._spec_back_header = None
 
     def check_spec_headers(self) -> None:
@@ -405,42 +426,58 @@ class Spectrum(BaseProduct):
         FITS header on disk only if any entry is missing or differs (for instance when loading an older XGA
         output directory whose headers still contain machine-specific absolute paths).
         """
+        # Do not attempt to read or modify FITS headers on spectra that failed generation or file-existence checks
         if not self.usable:
             return
 
-        # Read the SPECTRUM table header via the on-demand header property (backed by fitsio.read_header)
+        # Read the main SPECTRUM table header via the on-demand header property and check each non-empty associated
+        #  response/background file path against the relative path expected from the main spectrum's directory
         hdr = self.header
-        exp_rmf = self._rel_spec_path(self._path, self._rmf)
-        exp_arf = self._rel_spec_path(self._path, self._arf)
-        exp_back = self._rel_spec_path(self._path, self._back_spec)
+        main_needs_update = False
+        if self._rmf != "":
+            exp_rmf = self._rel_spec_path(self._path, self._rmf)
+            cur_rmf = str(hdr["RESPFILE"]).strip() if "RESPFILE" in hdr else None
+            if cur_rmf != exp_rmf:
+                main_needs_update = True
+        if self._arf != "":
+            exp_arf = self._rel_spec_path(self._path, self._arf)
+            cur_arf = str(hdr["ANCRFILE"]).strip() if "ANCRFILE" in hdr else None
+            if cur_arf != exp_arf:
+                main_needs_update = True
+        if self._back_spec != "":
+            exp_back = self._rel_spec_path(self._path, self._back_spec)
+            cur_back = str(hdr["BACKFILE"]).strip() if "BACKFILE" in hdr else None
+            if cur_back != exp_back:
+                main_needs_update = True
 
-        # Check whether any of the three header keywords are missing or do not match the expected relative paths
-        cur_rmf = str(hdr["RESPFILE"]).strip() if "RESPFILE" in hdr else None
-        cur_arf = str(hdr["ANCRFILE"]).strip() if "ANCRFILE" in hdr else None
-        cur_back = str(hdr["BACKFILE"]).strip() if "BACKFILE" in hdr else None
-        if cur_rmf != exp_rmf or cur_arf != exp_arf or cur_back != exp_back:
+        # Only open the main spectrum FITS file in update mode if at least one header keyword was missing or differed
+        if main_needs_update:
             self._update_spec_headers("main")
 
-        # If a background RMF or ARF is associated with this Spectrum, verify the background SPECTRUM header as well
-        if self._back_rmf is not None or self._back_arf is not None:
+        # If a background RMF or ARF is associated with this Spectrum, read the background SPECTRUM table header on
+        #  demand and verify that its RESPFILE and/or ANCRFILE entries match the expected relative paths
+        if self._back_spec != "" and (self._back_rmf is not None or self._back_arf is not None):
             if self._spec_back_header is None:
                 self._read_header_on_demand(src_spec=False, primary_header=False)
             back_hdr = self._spec_back_header
             back_needs_update = False
-            if self._back_rmf is not None:
+            # Compare the background spectrum's current RESPFILE header against the relative background RMF path
+            if self._back_rmf is not None and self._back_rmf != "":
                 exp_b_rmf = self._rel_spec_path(self._back_spec, self._back_rmf)
                 cur_b_rmf = (
                     str(back_hdr["RESPFILE"]).strip() if back_hdr is not None and "RESPFILE" in back_hdr else None
                 )
                 if cur_b_rmf != exp_b_rmf:
                     back_needs_update = True
-            if self._back_arf is not None:
+            # Compare the background spectrum's current ANCRFILE header against the relative background ARF path
+            if self._back_arf is not None and self._back_arf != "":
                 exp_b_arf = self._rel_spec_path(self._back_spec, self._back_arf)
                 cur_b_arf = (
                     str(back_hdr["ANCRFILE"]).strip() if back_hdr is not None and "ANCRFILE" in back_hdr else None
                 )
                 if cur_b_arf != exp_b_arf:
                     back_needs_update = True
+            # Rewrite the background spectrum's FITS header on disk only when a mismatch was detected
             if back_needs_update:
                 self._update_spec_headers("back")
 
@@ -514,6 +551,7 @@ class Spectrum(BaseProduct):
         # Usable flag to check that nothing went wrong in the spectrum generation
         if self.usable:
             try:
+                # TODO: Replace fitsio.read_header with astropy.io.fits.getheader (see issue #1480)
                 # Here we read in the particular header that has been requested to the relevant attribute. The
                 #  source or background spectrum headers can be chosen, as well as whether the primary header (for the
                 #  whole file) or the SPECTRUM header (for the spectrum table) are read in.
@@ -1061,6 +1099,9 @@ class Spectrum(BaseProduct):
         """
         if os.path.exists(new_path):
             self._back_spec = new_path
+            # Clear any cached headers from the previous background spectrum file before updating the main header
+            self._prim_back_header = None
+            self._spec_back_header = None
             self._update_spec_headers("main")
         else:
             raise FileNotFoundError("The new background spectrum file does not exist")
@@ -2427,8 +2468,8 @@ class AnnularSpectra(BaseAggregateProduct):
     :param List[Spectrum] spectra: A list of XGA spectrum objects which make up this set.
     :param bool update_headers: Controls whether the 'BACKFILE' header keyword in each constituent spectrum FITS
         file is immediately updated on disk to point to the outermost annulus background spectrum. Defaults to
-        True (used when newly generating annular spectra); set to False when reloading existing spectra from disk
-        so header checks are deferred until XSPEC fitting.
+        True (used when newly generating annular spectra); set to False during XGA source/sample declaration when
+        loading existing products from inventory files so header checks are deferred until XSPEC fitting.
     """
 
     def __init__(self, spectra: list[Spectrum], update_headers: bool = True) -> None:
@@ -2439,8 +2480,8 @@ class AnnularSpectra(BaseAggregateProduct):
         :param List[Spectrum] spectra: A list of the XGA Spectrum objects which make up this set.
         :param bool update_headers: Controls whether the 'BACKFILE' header keyword in each constituent spectrum FITS
             file is immediately updated on disk to point to the outermost annulus background spectrum. Defaults to
-            True (used when newly generating annular spectra); set to False when reloading existing spectra from disk
-            so header checks are deferred until XSPEC fitting.
+            True (used when newly generating annular spectra); set to False during XGA source/sample declaration when
+            loading existing products from inventory files so header checks are deferred until XSPEC fitting.
         """
         # Get the unique telescope names associated with the passed spectral components
         all_spec_tels = set([s.telescope for s in spectra])
@@ -2589,14 +2630,16 @@ class AnnularSpectra(BaseAggregateProduct):
         # Now for a very important step, all the constituent spectra need to know that their new background
         #  spectrum is the one from the outermost annulus. When update_headers is True (newly generated annular
         #  spectra), the Spectrum.background property setter writes the updated BACKFILE path directly to the FITS
-        #  headers on disk; when update_headers is False (reloading existing annular spectra from inventory.csv or
-        #  constructing synthetic test spectra), we update _back_spec in memory and defer any FITS header disk I/O
-        #  to check_spec_headers() prior to XSPEC fitting
+        #  headers on disk; when update_headers is False (XGA source/sample declaration when loading existing annular
+        #  spectra from inventory.csv, or constructing synthetic test spectra), we update _back_spec in memory, clear
+        #  any cached background headers, and defer FITS header disk I/O to check_spec_headers() prior to XSPEC fitting
         for s in self.all_spectra:
             if update_headers:
                 s.background = self.background(s.obs_id, s.instrument)
             else:
                 s._back_spec = self.background(s.obs_id, s.instrument)
+                s._prim_back_header = None
+                s._spec_back_header = None
 
         # Setting up attributes that allow for the storage of final fit results within this class, very similar
         #  to how they're stored in a source object. This makes sense here because an AnnularSpectra is an
