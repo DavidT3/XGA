@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 12:42 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 1:06 PM. Copyright (c) The Contributors.
 """This module defines product classes for interaction with, and analysis of, X-ray light curves."""
 
 import os
@@ -1764,6 +1764,11 @@ class AggregateLightCurve(BaseAggregateProduct):
     #  list[LightCurve] | LightCurve) when inst and either telescope or obs_id are explicitly provided
     @overload
     def get_lightcurves(
+        self, time_chunk_id: None, obs_id: str | None = None, *, inst: str, telescope: str
+    ) -> list[LightCurve]: ...
+
+    @overload
+    def get_lightcurves(
         self, time_chunk_id: int, obs_id: str | None = None, *, inst: str, telescope: str
     ) -> LightCurve: ...
 
@@ -1778,17 +1783,21 @@ class AggregateLightCurve(BaseAggregateProduct):
     ) -> list[LightCurve] | LightCurve: ...
 
     def get_lightcurves(
-        self, time_chunk_id: int, obs_id: str | None = None, inst: str | None = None, telescope: str | None = None
+        self,
+        time_chunk_id: int | None,
+        obs_id: str | None = None,
+        inst: str | None = None,
+        telescope: str | None = None,
     ) -> list[LightCurve] | LightCurve:
         """
         This is the getter for the lightcurves stored in the AggregateLightCurve data storage structure. They can
-        be retrieved based on ObsID and instrument.
+        be retrieved based on time chunk ID, ObsID, and instrument.
 
-        :param int time_chunk_id: The time chunk identifier to retrieve lightcurves for.
-        :param str obs_id: Optionally, a specific obs_id to search for can be supplied.
-        :param str inst: Optionally, a specific instrument to search for can be supplied.
-        :param str telescope: Optionally, a specific telescope to search for can be supplied.
-        :return: List of matching lightcurves, or just a LightCurve object if one match is found.
+        :param int | None time_chunk_id: The time chunk identifier to retrieve lightcurves for.
+        :param str | None obs_id: Optionally, a specific obs_id to search for can be supplied.
+        :param str| None inst: Optionally, a specific instrument to search for can be supplied.
+        :param str | None telescope: Optionally, a specific telescope to search for can be supplied.
+        :return: List of matching lightcurves, or just a single LightCurve object if one match is found.
         :rtype: Union[List[LightCurve], LightCurve]
         """
 
@@ -1811,7 +1820,7 @@ class AggregateLightCurve(BaseAggregateProduct):
                     # so we call this function recursively.
                     unpack_list(entry)
 
-        if time_chunk_id not in self.time_chunk_ids:
+        if time_chunk_id is not None and time_chunk_id not in self.time_chunk_ids:
             tc_str = ", ".join(self.time_chunk_ids.astype(str))
             raise IndexError(
                 f"{time_chunk_id} is not a time chunk ID associated with this AggregateLightCurve object. "
@@ -1838,22 +1847,34 @@ class AggregateLightCurve(BaseAggregateProduct):
                 "AggregateLightCurve."
             )
 
+        # Handling the case where time_chunk_id is None - we want to iterate through all the time chunk IDs
+        #  in that case. Otherwise, in the case where only one time_chunk_id is passed, we turn it into a
+        #  list to iterate through.
+        if time_chunk_id is None:
+            rel_time_chunk_ids = self.time_chunk_ids
+        else:
+            rel_time_chunk_ids = np.array([time_chunk_id])
+
+        # To store the matching light curve objects
         matches = []
-        for match in dict_search(time_chunk_id, self._component_products):
-            out: list[Any] = []
-            unpack_list(match)
-            if (
-                (telescope == out[0] or telescope is None)
-                and (obs_id == out[1] or obs_id is None)
-                and (inst == out[2] or inst is None)
-            ):
-                matches.append(out[-1])
+
+        # Now iterate through the relevant time chunk IDs.
+        for cur_time_chunk_id in rel_time_chunk_ids:
+            for match in dict_search(cur_time_chunk_id, self._component_products):
+                out: list[Any] = []
+                unpack_list(match)
+                if (
+                    (telescope == out[0] or telescope is None)
+                    and (obs_id == out[1] or obs_id is None)
+                    and (inst == out[2] or inst is None)
+                ):
+                    matches.append(out[-1])
 
         # Here I only return the object if one match was found
         if len(matches) == 1:
             matches = matches[0]
         elif len(matches) == 0:
-            # This probably means that an instrument was requested without a specific ObsID and it doesn't exist for
+            # This probably means that an instrument was requested without a specific ObsID, and it doesn't exist for
             #  the specified time chunk
             raise NotAssociatedError(
                 f"The requested data are not associated with time chunk {time_chunk_id} of this AggregateLightCurve."
