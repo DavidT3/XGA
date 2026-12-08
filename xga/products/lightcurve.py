@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 1:06 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 1:17 PM. Copyright (c) The Contributors.
 """This module defines product classes for interaction with, and analysis of, X-ray light curves."""
 
 import os
@@ -642,7 +642,9 @@ class LightCurve(BaseProduct):
                 # TODO NEED TO ASK EROSITA TEAM IF THE COMBINED LIGHTCURVES ARE MEANT TO HAVE GTIs WRITTEN
                 # I now read in the GTIs after dealing with the header keywords because I might need to construct
                 #  my own GTI entry if there is no specific GTI in the lightcurve
-                if self.telescope == "xmm":
+                if self.telescope == "xmm" or (
+                    self.telescope is None and "SRC_GTIS" in all_lc and "BKG_GTIS" in all_lc
+                ):
                     # Here we read out the beginning and end times of the GTIs for source and background
                     self._src_gti = Quantity(
                         [all_lc["SRC_GTIS"].read_column("START"), all_lc["SRC_GTIS"].read_column("STOP")], "s"
@@ -652,8 +654,11 @@ class LightCurve(BaseProduct):
                     ).T
 
                 elif (
-                    self.telescope == "erosita" or self.telescope == "erass"
-                ) and f"SRCGTI{self.instrument[-1]}" in all_lc:
+                    self.telescope in ["erosita", "erass", None]
+                    and self.instrument is not None
+                    and f"SRCGTI{self.instrument[-1]}" in all_lc
+                ):
+                    # Check for eROSITA-style per-module GTI extensions (e.g. SRCGTI1 for tm1)
                     self._src_gti = Quantity(
                         [
                             all_lc[f"SRCGTI{self.instrument[-1]}"].read_column("START"),
@@ -663,11 +668,20 @@ class LightCurve(BaseProduct):
                     ).T
                     self._bck_gti = self._src_gti
                 elif "STDGTI" in all_lc:
+                    # Standard OGIP GTI extension name
                     self._src_gti = Quantity(
                         [all_lc["STDGTI"].read_column("START"), all_lc["STDGTI"].read_column("STOP")], "s"
                     ).T
                     self._bck_gti = self._src_gti
                 else:
+                    # If no recognised GTI extension is present, warn the user and fall back to a single
+                    #  interval spanning the start and stop times of the light curve
+                    if self.telescope is None:
+                        warn(
+                            "Could not identify a recognised GTI extension (SRC_GTIS/BKG_GTIS, SRCGTI*, or STDGTI) "
+                            f"in {self.path}; falling back to the overall light curve start and stop times.",
+                            stacklevel=2,
+                        )
                     self._src_gti = Quantity([[self._time_start.value, self._time_stop.value]], "s")
                     self._bck_gti = self._src_gti
 
