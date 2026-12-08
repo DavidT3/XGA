@@ -1,7 +1,8 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 11/16/26, 12:58 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 11:58 AM. Copyright (c) The Contributors.
 """This module defines product classes for interaction with, and analysis of, X-ray light curves."""
 
+import os
 import re
 from datetime import datetime as dt_datetime
 from typing import Any, Union, overload
@@ -768,13 +769,15 @@ class LightCurve(BaseProduct):
         highlight_bad_times: bool = True,
         fracexp_corr: bool = False,
         alpha: float = 0.8,
+        bad_time_colour: str = "crimson",
+        bad_time_alpha: float = 0.7,
     ) -> Axes:
         """
         A method that allows the user to retrieve a populated lightcurve visualisation axes, in a form that allows
-        them to then add their own plots in additon to what has been automatically constructed. This is an alternative
+        them to then add their own plots in addition to what has been automatically constructed. This is an alternative
         to the view method, which calls this method and then displays the visualisation as constructed here.
 
-        :param Axes ax: The matplotlib axes that should be populated with a lightcurve visualization.
+        :param Axes ax: The matplotlib axes that should be populated with a lightcurve visualisation.
         :param str/Unit time_unit: The unit to be used for the time axis.
         :param Quantity lo_time_lim: The lower x-limit (i.e. lower time limit) of the data to be displayed.
         :param Quantity hi_time_lim: The upper x-limit (i.e. upper time limit) of the data to be displayed.
@@ -792,6 +795,10 @@ class LightCurve(BaseProduct):
         :param bool fracexp_corr: Controls whether the plotted data should be corrected for vignetting and deadtime
             effects by dividing by the 'FRACEXP' entry in the lightcurve. Default is False.
         :param float alpha: The alpha value to be used for the plotted data. Default is 0.8.
+        :param str bad_time_colour: The colour used to indicate 'bad time intervals' (i.e. where GTIs are
+            not applied). Default is crimson.
+        :param float bad_time_alpha: The alpha used to indicate 'bad time intervals' (i.e. where GTIs are
+            not applied). Default is 0.7, applied to the colour specified by `bad_time_colour`.
         :return: The input Axes, but populated with a lightcurve visualisation.
         :rtype: Axes
         """
@@ -887,7 +894,8 @@ class LightCurve(BaseProduct):
                     bad_stop = self.src_gti[ind + 1, 0] - self.start_time.to(time_unit)
                     label = ""
 
-                ax.axvspan(bad_start.value, bad_stop.value, color="firebrick", alpha=0.3, label=label)
+                # Plots bad time interval
+                ax.axvspan(bad_start.value, bad_stop.value, color=bad_time_colour, alpha=bad_time_alpha, label=label)
 
         if custom_title is not None:
             ax.set_title(custom_title, fontsize=title_font_size)
@@ -958,6 +966,8 @@ class LightCurve(BaseProduct):
         highlight_bad_times: bool = True,
         fracexp_corr: bool = False,
         alpha: float = 0.8,
+        bad_time_colour: str = "crimson",
+        bad_time_alpha: float = 0.7,
     ) -> None:
         """
         A method that creates and displays a visualisation of this lightcurve.
@@ -980,6 +990,10 @@ class LightCurve(BaseProduct):
         :param bool fracexp_corr: Controls whether the plotted data should be corrected for vignetting and deadtime
             effects by dividing by the 'FRACEXP' entry in the lightcurve. Default is False.
         :param float alpha: The alpha value to be used for the plotted data. Default is 0.8.
+        :param str bad_time_colour: The colour used to indicate 'bad time intervals' (i.e. where GTIs are
+            not applied). Default is crimson.
+        :param float bad_time_alpha: The alpha used to indicate 'bad time intervals' (i.e. where GTIs are
+            not applied). Default is 0.7, applied to the colour specified by `bad_time_colour`.
         """
         # Create figure object
         plt.figure(figsize=figsize)
@@ -987,24 +1001,111 @@ class LightCurve(BaseProduct):
         ax = plt.gca()
 
         ax = self.get_view(
-            ax,
-            time_unit,
-            lo_time_lim,
-            hi_time_lim,
-            colour,
-            plot_sep,
-            src_colour,
-            bck_colour,
-            custom_title,
-            label_font_size,
-            title_font_size,
-            highlight_bad_times,
-            fracexp_corr,
-            alpha,
+            ax=ax,
+            time_unit=time_unit,
+            lo_time_lim=lo_time_lim,
+            hi_time_lim=hi_time_lim,
+            colour=colour,
+            plot_sep=plot_sep,
+            src_colour=src_colour,
+            bck_colour=bck_colour,
+            custom_title=custom_title,
+            label_font_size=label_font_size,
+            title_font_size=title_font_size,
+            highlight_bad_times=highlight_bad_times,
+            fracexp_corr=fracexp_corr,
+            alpha=alpha,
+            bad_time_colour=bad_time_colour,
+            bad_time_alpha=bad_time_alpha,
         )
         plt.tight_layout()
-        # Display the image
+        # Display the light curve
         plt.show()
+
+        # Wipe the figure
+        plt.close("all")
+
+    def save_view(
+        self,
+        save_path: str,
+        figsize: tuple = (14, 6),
+        time_unit: str | Unit = Unit("s"),
+        lo_time_lim: Quantity | None = None,
+        hi_time_lim: Quantity | None = None,
+        colour: str = "black",
+        plot_sep: bool = False,
+        src_colour: str = "tab:cyan",
+        bck_colour: str = "firebrick",
+        custom_title: str | None = None,
+        label_font_size: int = 15,
+        title_font_size: int = 18,
+        highlight_bad_times: bool = True,
+        fracexp_corr: bool = False,
+        alpha: float = 0.8,
+        bad_time_colour: str = "crimson",
+        bad_time_alpha: float = 0.7,
+    ) -> None:
+        """
+        A method that creates and saves a visualisation of this lightcurve.
+
+        :param str save_path: The path (including file name) where you wish to save the lightcurve view.
+        :param tuple figsize: The figure size to use for this lightcurve visualisation.
+        :param str/Unit time_unit: The unit to be used for the time axis.
+        :param Quantity lo_time_lim: The lower x-limit (i.e. lower time limit) of the data to be displayed.
+        :param Quantity hi_time_lim: The upper x-limit (i.e. upper time limit) of the data to be displayed.
+        :param str colour: The colour to be used to plot data points (if background and source lightcurves are not
+            plotted separately).
+        :param bool plot_sep: Should the source and background lightcurves be plotted separately. Default is False.
+        :param str src_colour: The colour to be used to plot source lightcurve data points, if plot_sep is True.
+        :param str bck_colour: The colour to be used to plot background lightcurve data points, if plot_sep is True.
+        :param str custom_title: A title to be added to the axes, which would override the automatically constructed
+            figure title.
+        :param int label_font_size: The fontsize to be used for labels.
+        :param int title_font_size: The fontsize to be used for the title.
+        :param bool highlight_bad_times: Should periods of time that are NOT within a GTI be highlighted?
+            Default is True.
+        :param bool fracexp_corr: Controls whether the plotted data should be corrected for vignetting and deadtime
+            effects by dividing by the 'FRACEXP' entry in the lightcurve. Default is False.
+        :param float alpha: The alpha value to be used for the plotted data. Default is 0.8.
+        :param str bad_time_colour: The colour used to indicate 'bad time intervals' (i.e. where GTIs are
+            not applied). Default is crimson.
+        :param float bad_time_alpha: The alpha used to indicate 'bad time intervals' (i.e. where GTIs are
+            not applied). Default is 0.7, applied to the colour specified by `bad_time_colour`.
+        """
+        # Check that, if the visualization is to be saved to another directory, that directory actually exists.
+        if os.path.dirname(save_path) != "" and not os.path.exists(os.path.dirname(save_path)):
+            raise FileNotFoundError(
+                f"The directory in which the lightcurve view is to be saved "
+                f"({os.path.dirname(save_path)}) does not exist."
+            )
+
+        # Create figure object
+        plt.figure(figsize=figsize)
+
+        ax = plt.gca()
+        ax = self.get_view(
+            ax=ax,
+            time_unit=time_unit,
+            lo_time_lim=lo_time_lim,
+            hi_time_lim=hi_time_lim,
+            colour=colour,
+            plot_sep=plot_sep,
+            src_colour=src_colour,
+            bck_colour=bck_colour,
+            custom_title=custom_title,
+            label_font_size=label_font_size,
+            title_font_size=title_font_size,
+            highlight_bad_times=highlight_bad_times,
+            fracexp_corr=fracexp_corr,
+            alpha=alpha,
+            bad_time_colour=bad_time_colour,
+            bad_time_alpha=bad_time_alpha,
+        )
+        # Set tight layout
+        plt.tight_layout()
+
+        # Save the light curve figure
+        plt.savefig(save_path, bbox_inches="tight")
 
         # Wipe the figure
         plt.close("all")
