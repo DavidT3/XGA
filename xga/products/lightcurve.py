@@ -1,12 +1,12 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 1:25 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 1:32 PM. Copyright (c) The Contributors.
 """This module defines product classes for interaction with, and analysis of, X-ray light curves."""
 
 import os
 import re
 from datetime import datetime as dt_datetime
 from typing import Any, Union, overload
-from warnings import warn
+from warnings import filterwarnings, warn
 
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
@@ -26,6 +26,14 @@ from xga.exceptions import (
 )
 from xga.products import BaseAggregateProduct, BaseProduct
 from xga.utils import dict_search
+
+# Suppresses an upstream Matplotlib/NumPy DeprecationWarning triggered in matplotlib.dates when converting
+#  generic-unit NumPy datetime64/timedelta64 values during light curve date-axis formatting
+filterwarnings(
+    "ignore",
+    message="The 'generic' unit for NumPy timedelta is deprecated",
+    category=DeprecationWarning,
+)
 
 
 class LightCurve(BaseProduct):
