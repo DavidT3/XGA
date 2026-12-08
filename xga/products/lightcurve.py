@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 1:17 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 1:25 PM. Copyright (c) The Contributors.
 """This module defines product classes for interaction with, and analysis of, X-ray light curves."""
 
 import os
@@ -783,8 +783,8 @@ class LightCurve(BaseProduct):
         highlight_bad_times: bool = True,
         fracexp_corr: bool = False,
         alpha: float = 0.8,
-        bad_time_colour: str = "crimson",
-        bad_time_alpha: float = 0.7,
+        bad_time_colour: str = "chocolate",
+        bad_time_alpha: float = 0.5,
     ) -> Axes:
         """
         A method that allows the user to retrieve a populated lightcurve visualisation axes, in a form that allows
@@ -810,9 +810,9 @@ class LightCurve(BaseProduct):
             effects by dividing by the 'FRACEXP' entry in the lightcurve. Default is False.
         :param float alpha: The alpha value to be used for the plotted data. Default is 0.8.
         :param str bad_time_colour: The colour used to indicate 'bad time intervals' (i.e. where GTIs are
-            not applied). Default is crimson.
+            not applied). Default is chocolate.
         :param float bad_time_alpha: The alpha used to indicate 'bad time intervals' (i.e. where GTIs are
-            not applied). Default is 0.7, applied to the colour specified by `bad_time_colour`.
+            not applied). Default is 0.5, applied to the colour specified by `bad_time_colour`.
         :return: The input Axes, but populated with a lightcurve visualisation.
         :rtype: Axes
         """
@@ -915,7 +915,7 @@ class LightCurve(BaseProduct):
                     color=bad_time_colour,
                     alpha=bad_time_alpha,
                     label=label,
-                    linecolor="None",
+                    edgecolor="None",
                 )
 
         # A custom title completely overrides what would automatically be generated
@@ -959,7 +959,7 @@ class LightCurve(BaseProduct):
 
         ax.set_xlabel("Relative Time [{}]".format(time_unit.to_string("latex")), fontsize=label_font_size)
         ax.set_ylabel("Count-rate [{}]".format(self.count_rate.unit.to_string("latex")), fontsize=label_font_size)
-        ax.legend(loc="best")
+        ax.legend(loc="best", fontsize=label_font_size)
 
         return ax
 
@@ -979,8 +979,8 @@ class LightCurve(BaseProduct):
         highlight_bad_times: bool = True,
         fracexp_corr: bool = False,
         alpha: float = 0.8,
-        bad_time_colour: str = "crimson",
-        bad_time_alpha: float = 0.7,
+        bad_time_colour: str = "chocolate",
+        bad_time_alpha: float = 0.5,
     ) -> None:
         """
         A method that creates and displays a visualisation of this lightcurve.
@@ -1004,9 +1004,9 @@ class LightCurve(BaseProduct):
             effects by dividing by the 'FRACEXP' entry in the lightcurve. Default is False.
         :param float alpha: The alpha value to be used for the plotted data. Default is 0.8.
         :param str bad_time_colour: The colour used to indicate 'bad time intervals' (i.e. where GTIs are
-            not applied). Default is crimson.
+            not applied). Default is chocolate.
         :param float bad_time_alpha: The alpha used to indicate 'bad time intervals' (i.e. where GTIs are
-            not applied). Default is 0.7, applied to the colour specified by `bad_time_colour`.
+            not applied). Default is 0.5, applied to the colour specified by `bad_time_colour`.
         """
         # Create figure object
         plt.figure(figsize=figsize)
@@ -1055,8 +1055,8 @@ class LightCurve(BaseProduct):
         highlight_bad_times: bool = True,
         fracexp_corr: bool = False,
         alpha: float = 0.8,
-        bad_time_colour: str = "crimson",
-        bad_time_alpha: float = 0.7,
+        bad_time_colour: str = "chocolate",
+        bad_time_alpha: float = 0.5,
     ) -> None:
         """
         A method that creates and saves a visualisation of this lightcurve.
@@ -1081,9 +1081,9 @@ class LightCurve(BaseProduct):
             effects by dividing by the 'FRACEXP' entry in the lightcurve. Default is False.
         :param float alpha: The alpha value to be used for the plotted data. Default is 0.8.
         :param str bad_time_colour: The colour used to indicate 'bad time intervals' (i.e. where GTIs are
-            not applied). Default is crimson.
+            not applied). Default is chocolate.
         :param float bad_time_alpha: The alpha used to indicate 'bad time intervals' (i.e. where GTIs are
-            not applied). Default is 0.7, applied to the colour specified by `bad_time_colour`.
+            not applied). Default is 0.5, applied to the colour specified by `bad_time_colour`.
         """
         # Check that, if the visualization is to be saved to another directory, that directory actually exists.
         if os.path.dirname(save_path) != "" and not os.path.exists(os.path.dirname(save_path)):
