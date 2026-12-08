@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 12:20 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 12:22 PM. Copyright (c) The Contributors.
 """This module defines product classes for interaction with, and analysis of, X-ray light curves."""
 
 import os
@@ -904,11 +904,12 @@ class LightCurve(BaseProduct):
         #  assigned then that is prepended to the title.
         else:
             title_str = (
-                f"{self.telescope} {self.obs_id} {self.instrument.upper()} {str(self.energy_bounds).replace(' ', '')}"
+                f"{self.telescope} {self.obs_id} {self.instrument.upper()} {self.energy_bounds[0].to('keV').value}-"
+                f"{self.energy_bounds[1].to('keV').value} keV"
             )
 
             # self.src_name can be None, in which case we just add an empty string to the title
-            title_str = self.src_name if self.src_name is not None else "" + title_str
+            title_str = (self.src_name if self.src_name is not None else "") + title_str
 
         # Add the title to the axis
         ax.set_title(title_str, fontsize=title_font_size)
