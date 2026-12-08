@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 12:28 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 12:42 PM. Copyright (c) The Contributors.
 """This module defines product classes for interaction with, and analysis of, X-ray light curves."""
 
 import os
@@ -895,7 +895,14 @@ class LightCurve(BaseProduct):
                     label = ""
 
                 # Plots bad time interval
-                ax.axvspan(bad_start.value, bad_stop.value, color=bad_time_colour, alpha=bad_time_alpha, label=label)
+                ax.axvspan(
+                    bad_start.value,
+                    bad_stop.value,
+                    color=bad_time_colour,
+                    alpha=bad_time_alpha,
+                    label=label,
+                    linecolor="None",
+                )
 
         # A custom title completely overrides what would automatically be generated
         if custom_title is not None:
