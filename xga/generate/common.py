@@ -7,6 +7,7 @@ The xga.generate.common module contains shared infrastructure for calling extern
 
 import os
 import sys
+import tempfile
 from collections.abc import Callable
 from functools import wraps
 from multiprocessing.dummy import Pool
@@ -319,10 +320,26 @@ def execute_cmd(
         if "DYLD_LIBRARY_PATH" in sys_env:
             cmd = f"export DYLD_LIBRARY_PATH={sys_env['DYLD_LIBRARY_PATH']} && {cmd}"
 
-    # This runs the passed command - it captures the stdout and stderr as well
-    # Separate raw_out/raw_err byte variables to make Mypy happy, as it doesn't like bytes variables being
-    #  reassigned with str
-    raw_out, raw_err = Popen(cmd, shell=True, stdout=PIPE, stderr=PIPE).communicate()  # nosec B602
+    # PIL-based tasks in eSASS (such as evtool, expmap, and srctool) and HEASoft (such as ftgrouppha) read and rewrite
+    #  their '<task>.par' parameter files in the user-writable directory specified before the semicolon ';' in the
+    #  PFILES environment variable (e.g. '/home/user/pfiles;/path/to/esass/par:/path/to/heasoft/syspfiles'). When
+    #  multiple commands of the same task run concurrently across worker threads in the multiprocessing.dummy Pool,
+    #  they race to read, truncate, and overwrite the same shared '<task>.par' file in '~/pfiles', causing intermittent
+    #  parameter-file corruption and task failures (such as 'srctool: Invalid content of the parameter file' or
+    #  'STOP Error reading parameter values'). To prevent this race condition, we create an isolated per-process
+    #  temporary directory for the writable portion of PFILES while preserving the read-only system parameter paths
+    #  after the semicolon.
+    with tempfile.TemporaryDirectory(prefix="xga_pfiles_") as tmp_pfiles:
+        if "PFILES" in sys_env:
+            # Extract the read-only system parameter search path (after ';' if present, or the entire PFILES string
+            #  if no ';' separator was set) and place the temporary directory before ';' as the sole writable path
+            sys_pfiles = sys_env["PFILES"].split(";", 1)[-1]
+            cmd = f'export PFILES="{tmp_pfiles};{sys_pfiles}" && {cmd}'
+
+        # This runs the passed command - it captures the stdout and stderr as well
+        # Separate raw_out/raw_err byte variables to make Mypy happy, as it doesn't like bytes variables being
+        #  reassigned with str
+        raw_out, raw_err = Popen(cmd, shell=True, stdout=PIPE, stderr=PIPE).communicate()  # nosec B602
     # Captured out/err are byte type, will decode that into str for easier use
     out = raw_out.decode("UTF-8", errors="ignore")
     err = raw_err.decode("UTF-8", errors="ignore")
