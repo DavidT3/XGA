@@ -36,7 +36,8 @@ on:
           - sas-spec
           - esass-phot-lc-misc
           - esass-spec
-          - xspec-fit
+          - xspec-general-fit
+          - xspec-profile-fit
           - sourcetools-physics
       test_data_tag:
         description: "GitHub Release tag hosting the XGA test data tar.gz assets"
@@ -119,10 +120,18 @@ jobs:
                   "needs_esass": True,
               },
               {
-                  "name": "xspec-fit",
-                  "tests": "find tests/test_xspec -name 'test_fit_*.py' | sort",
-                  # xspec-fit runs TestXSPECGeneralModelFit.test_erosita_powerlaw_fit (which invokes
-                  #  eSASS srctool_spectrum via _pregen_spectra for eROSITA spectral fitting), so it
+                  "name": "xspec-general-fit",
+                  "tests": "find tests/test_xspec -name 'test_fit_general.py' | sort",
+                  # xspec-general-fit runs fits that invoke eSASS srctool_spectrum via
+                  # _pregen_spectra for eROSITA spectral fitting, so it
+                  #  requires the locally cached eROSITA DR1 CalDB tree
+                  "needs_esass": True,
+              },
+              {
+                  "name": "xspec-profile-fit",
+                  "tests": "find tests/test_xspec -name 'test_fit_profile.py' | sort",
+                  # xspec-profile-fit runs fits that invoke eSASS srctool_spectrum via
+                  # _pregen_spectra for eROSITA spectral fitting, so it
                   #  requires the locally cached eROSITA DR1 CalDB tree
                   "needs_esass": True,
               },
@@ -437,7 +446,7 @@ jobs:
           done
           ls -lh /tmp/xga-release-assets
 
-      # For backend test groups that execute eSASS tasks (esass-phot-lc-misc, esass-spec, xspec-fit, and
+      # For backend test groups that execute eSASS tasks (esass-phot-lc-misc, esass-spec, xspec-*-fit, and
       #  sourcetools-physics), cache the ~1.3 GB eROSITA DR1 CalDB tree on the runner's local SSD
       #  (/tmp/erosita_caldb4DR1) so eSASS performs random-access FITS reads against native local storage
       #  without copying 513 files individually over FUSE S3 on every run
@@ -594,7 +603,8 @@ jobs:
               "coverage-backend-sas-spec": ".coverage.backend.sas-spec*",
               "coverage-backend-esass-phot-lc-misc": ".coverage.backend.esass-phot-lc-misc*",
               "coverage-backend-esass-spec": ".coverage.backend.esass-spec*",
-              "coverage-backend-xspec-fit": ".coverage.backend.xspec-fit*",
+              "coverage-backend-xspec-general-fit": ".coverage.backend.xspec-general-fit*",
+              "coverage-backend-xspec-profile-fit": ".coverage.backend.xspec-profile-fit*",
               "coverage-backend-sourcetools-physics": ".coverage.backend.sourcetools-physics*",
           }
 
