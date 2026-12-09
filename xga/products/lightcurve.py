@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/8/26, 1:32 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/9/26, 10:02 AM. Copyright (c) The Contributors.
 """This module defines product classes for interaction with, and analysis of, X-ray light curves."""
 
 import os
@@ -1806,7 +1806,7 @@ class AggregateLightCurve(BaseAggregateProduct):
 
     def get_lightcurves(
         self,
-        time_chunk_id: int | None,
+        time_chunk_id: int | None = None,
         obs_id: str | None = None,
         inst: str | None = None,
         telescope: str | None = None,
@@ -1815,7 +1815,8 @@ class AggregateLightCurve(BaseAggregateProduct):
         This is the getter for the lightcurves stored in the AggregateLightCurve data storage structure. They can
         be retrieved based on time chunk ID, ObsID, and instrument.
 
-        :param int | None time_chunk_id: The time chunk identifier to retrieve lightcurves for.
+        :param int | None time_chunk_id: The time chunk identifier to retrieve lightcurves for. None by
+            default, meaning all lightcurves from all time chunk IDs are retrieved.
         :param str | None obs_id: Optionally, a specific obs_id to search for can be supplied.
         :param str| None inst: Optionally, a specific instrument to search for can be supplied.
         :param str | None telescope: Optionally, a specific telescope to search for can be supplied.
