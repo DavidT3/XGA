@@ -20,7 +20,7 @@ from astropy.units import Quantity, Unit, UnitConversionError
 from matplotlib import pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
-from scipy.interpolate import interp1d
+from scipy.interpolate import make_interp_spline
 
 from xga import ABUND_TABLES, MEAN_MOL_WEIGHT, NHC
 from xga.exceptions import (
@@ -2471,8 +2471,8 @@ class HydrostaticMass(BaseProfile1D):
 
             When ``sample_data_radii`` is True, each profile realisation ``j`` is linearly interpolated (or
             linearly extrapolated at the boundaries) at its corresponding Gaussian-sampled radius realisation
-            ``calc_rad[:, j]``. Otherwise, ``scipy.interpolate.interp1d`` evaluates all realisations at the
-            nominal ``radius`` array.
+            ``calc_rad[:, j]``. Otherwise, ``scipy.interpolate.make_interp_spline`` (with ``k=1``) evaluates all
+            realisations at the nominal ``radius`` array.
 
             :param BaseProfile1D profile: The 1D profile providing the radial grid and units.
             :param Quantity realisations: Profile data or gradient realisations of shape
@@ -2492,12 +2492,10 @@ class HydrostaticMass(BaseProfile1D):
                 left_values = realisations[sample, right - 1]
                 return left_values + fraction * (realisations[sample, right] - left_values)
 
-            # When radius uncertainties are not being sampled across interpolated data, evaluate all realisations
-            #  at the fixed target radius/radii
-            interpolator = interp1d(
-                profile.radii, realisations, axis=1, assume_sorted=True, fill_value="extrapolate", bounds_error=False
-            )
-            return Quantity(interpolator(radius.to(profile.radii_unit)).T, realisations.unit)
+            # When radius uncertainties are not being sampled across interpolated data, construct a degree-1
+            #  B-spline along axis 1 and evaluate all realisations at the fixed target radius/radii
+            interpolator = make_interp_spline(profile.radii.value, realisations.value, k=1, axis=1)
+            return Quantity(interpolator(radius.to_value(profile.radii_unit)).T, realisations.unit)
 
         # Here, if we haven't already identified a previously calculated hydrostatic mass for the radius, we start to
         #  prepare the data we need (i.e. temperature and density). This is complicated slightly by the different
@@ -3862,22 +3860,18 @@ class SpecificEntropy(BaseProfile1D):
             # This uses the density profile y-axis values (and their uncertainties) to draw N realisations of the
             #  data points - we'll use this to create N realisations of the interpolations as well
             dens_data_real = self.density_profile.generate_data_realisations(self._num_samples)
-            # TODO This unfortunately may be removed from scipy soon, but the np.interp linear interpolation method
-            #  doesn't currently support interpolating along a particular axis. Also considering more sophisticated
-            #  scipy interpolation methods (see issue #1168) but cubic splines don't seem to behave amazingly well
-            #  for temperature profiles with larger uncertainties on then outskirts, so we're doing this for now
-            # We make sure to turn on extrapolation, and make sure this is no out-of-bounds error issued
-            dens_interp = interp1d(
-                self.density_profile.radii,
-                dens_data_real,
+            # Construct a degree-1 B-spline (linear interpolation with linear boundary extrapolation) along axis 1;
+            #  also considering higher-order or monotonic SciPy interpolation methods in the future (see issue #1168),
+            #  as cubic splines can oscillate when temperature profiles have larger uncertainties in the outskirts
+            dens_interp = make_interp_spline(
+                self.density_profile.radii.value,
+                dens_data_real.value,
+                k=1,
                 axis=1,
-                assume_sorted=True,
-                fill_value="extrapolate",
-                bounds_error=False,
             )
             # Restore the interpolated density profile realisations to an astropy quantity array
             dens = Quantity(
-                dens_interp(calc_rad.to(self.density_profile.radii_unit)).T, self.density_profile.values_unit
+                dens_interp(calc_rad.to_value(self.density_profile.radii_unit)).T, self.density_profile.values_unit
             )
 
         elif not already_run:
@@ -3928,17 +3922,16 @@ class SpecificEntropy(BaseProfile1D):
             # This uses the temperature profile y-axis values (and their uncertainties) to draw N realisations of the
             #  data points - we'll use this to create N realisations of the interpolations as well
             temp_data_real = self.temperature_profile.generate_data_realisations(self._num_samples)
-            temp_interp = interp1d(
-                self.temperature_profile.radii,
-                temp_data_real,
+            temp_interp = make_interp_spline(
+                self.temperature_profile.radii.value,
+                temp_data_real.value,
+                k=1,
                 axis=1,
-                assume_sorted=True,
-                fill_value="extrapolate",
-                bounds_error=False,
             )
 
             temp = Quantity(
-                temp_interp(calc_rad.to(self.temperature_profile.radii_unit)).T, self.temperature_profile.values_unit
+                temp_interp(calc_rad.to_value(self.temperature_profile.radii_unit)).T,
+                self.temperature_profile.values_unit,
             )
 
         elif not already_run:
@@ -4640,22 +4633,18 @@ class ThermalPressure(BaseProfile1D):
             # This uses the density profile y-axis values (and their uncertainties) to draw N realizations of the
             #  data points - we'll use this to create N realizations of the interpolations as well
             dens_data_real = self.density_profile.generate_data_realisations(self._num_samples)
-            # TODO This unfortunately may be removed from scipy soon, but the np.interp linear interpolation method
-            #  doesn't currently support interpolating along a particular axis. Also considering more sophisticated
-            #  scipy interpolation methods (see issue #1168) but cubic splines don't seem to behave amazingly well
-            #  for temperature profiles with larger uncertainties on then outskirts, so we're doing this for now
-            # We make sure to turn on extrapolation, and make sure this is no out-of-bounds error issued
-            dens_interp = interp1d(
-                self.density_profile.radii,
-                dens_data_real,
+            # Construct a degree-1 B-spline (linear interpolation with linear boundary extrapolation) along axis 1;
+            #  also considering higher-order or monotonic SciPy interpolation methods in the future (see issue #1168),
+            #  as cubic splines can oscillate when temperature profiles have larger uncertainties in the outskirts
+            dens_interp = make_interp_spline(
+                self.density_profile.radii.value,
+                dens_data_real.value,
+                k=1,
                 axis=1,
-                assume_sorted=True,
-                fill_value="extrapolate",
-                bounds_error=False,
             )
             # Restore the interpolated density profile realizations to an astropy quantity array
             dens = Quantity(
-                dens_interp(calc_rad.to(self.density_profile.radii_unit)).T, self.density_profile.values_unit
+                dens_interp(calc_rad.to_value(self.density_profile.radii_unit)).T, self.density_profile.values_unit
             )
 
         elif not already_run:
@@ -4706,16 +4695,15 @@ class ThermalPressure(BaseProfile1D):
             # This uses the temperature profile y-axis values (and their uncertainties) to draw N realisations of the
             #  data points - we'll use this to create N realizations of the interpolations as well
             temp_data_real = self.temperature_profile.generate_data_realisations(self._num_samples)
-            temp_interp = interp1d(
-                self.temperature_profile.radii,
-                temp_data_real,
+            temp_interp = make_interp_spline(
+                self.temperature_profile.radii.value,
+                temp_data_real.value,
+                k=1,
                 axis=1,
-                assume_sorted=True,
-                fill_value="extrapolate",
-                bounds_error=False,
             )
             temp = Quantity(
-                temp_interp(calc_rad.to(self.temperature_profile.radii_unit)).T, self.temperature_profile.values_unit
+                temp_interp(calc_rad.to_value(self.temperature_profile.radii_unit)).T,
+                self.temperature_profile.values_unit,
             )
 
         elif not already_run:
