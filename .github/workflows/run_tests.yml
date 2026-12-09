@@ -120,7 +120,10 @@ jobs:
               {
                   "name": "xspec-fit",
                   "tests": "find tests/test_xspec -name 'test_fit_*.py' | sort",
-                  "needs_esass": False,
+                  # xspec-fit runs TestXSPECGeneralModelFit.test_erosita_powerlaw_fit (which invokes
+                  #  eSASS srctool_spectrum via _pregen_spectra for eROSITA spectral fitting), so it
+                  #  requires the locally cached eROSITA DR1 CalDB tree
+                  "needs_esass": True,
               },
               {
                   "name": "sourcetools-physics",
@@ -280,12 +283,21 @@ jobs:
           done
           ls -lh /tmp/xga-release-assets
 
+      # Cache the ~1.3 GB eROSITA DR1 CalDB tree on the runner's local SSD (/tmp/erosita_caldb4DR1) because
+      #  core-and-product-tests executes TestBaseSample (which wipes xga_output in setUpClass and runs eSASS
+      #  expmap during obs_check on A3158 candidate tiles) and TestBaseSource (which runs evtool_image, expmap,
+      #  and srctool_spectrum), all of which perform random-access FITS reads against eROSITA calibration files
+      - name: Cache eROSITA DR1 CalDB for core and product tests
+        id: cache-erosita-caldb
+        uses: actions/cache@v6
+        with:
+          path: /tmp/erosita_caldb4DR1
+          key: erosita-caldb4dr1-v1
+
       # Install Mountpoint for Amazon S3 without an unconditional apt-get update (falling back to apt-get
       #  only if dpkg reports missing dependencies) and mount the public s3://nasa-heasarc bucket (us-east-1)
-      #  read-only with a local disk cache and indefinite metadata caching. Because core-and-product-tests
-      #  only verifies that the eSASS CalDB directory exists for ESASS_AVAIL detection and never runs eSASS
-      #  tasks, we bind-mount /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 directly into the container without
-      #  copying 1.3 GB of calibration files across the FUSE boundary
+      #  read-only with a local disk cache and indefinite metadata caching. If /tmp/erosita_caldb4DR1 was not
+      #  restored from actions/cache, populate it from the S3 mount so eSASS tasks read from local SSD storage
       - name: Mount public nasa-heasarc S3 bucket for mission calibration files
         run: |
           wget -q https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.deb -O /tmp/mount-s3.deb
@@ -302,17 +314,21 @@ jobs:
             --metadata-ttl indefinite \
             nasa-heasarc /tmp/nasa-heasarc
           ls -la /tmp/nasa-heasarc/xmm/data/CCF | head -n 5
-          ls -la /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 | head -n 5
+          if [ "${{ steps.cache-erosita-caldb.outputs.cache-hit }}" != "true" ] || [ -z "$(ls -A /tmp/erosita_caldb4DR1 2>/dev/null)" ]; then
+            rm -rf /tmp/erosita_caldb4DR1
+            cp -r /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 /tmp/erosita_caldb4DR1
+          fi
+          ls -la /tmp/erosita_caldb4DR1
 
       # Pull the NASA Fornax high-energy astrophysics container image from GHCR
       - name: Pull NASA Fornax HEA container image
         run: docker pull "${FORNAX_IMAGE}"
 
       # Mount the checked-out repository at /workspace, the release tarballs and cached APEC tables at /ci-assets,
-      #  and the S3-mounted XMM CCF and eROSITA CalDB directories inside fornax-hea, create a fresh micromamba
-      #  Python environment for the matrix Python version, extract the test dataset archives, source the unified
-      #  mission setup script, dynamically set num_cores in xga.cfg to the runner's CPU count, and automatically
-      #  discover and run all core, product, source, sample, and model tests
+      #  the S3-mounted XMM CCF directory, and the locally cached eROSITA CalDB directory inside fornax-hea, create
+      #  a fresh micromamba Python environment for the matrix Python version, extract the test dataset archives,
+      #  source the unified mission setup script, dynamically set num_cores in xga.cfg to the runner's CPU count,
+      #  and automatically discover and run all core, product, source, sample, and model tests
       - name: Run core and product tests in Fornax container
         run: |
           sudo chmod -R a+rwX "${GITHUB_WORKSPACE}"
@@ -320,7 +336,7 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/workspace" \
             -v "/tmp/xga-release-assets:/ci-assets:ro" \
             -v "/tmp/nasa-heasarc/xmm/data/CCF:/opt/support-data/xmm_ccf:ro" \
-            -v "/tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
+            -v "/tmp/erosita_caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
             -w /workspace \
             "${FORNAX_IMAGE}" \
             bash -eo pipefail -c "
@@ -410,10 +426,10 @@ jobs:
           done
           ls -lh /tmp/xga-release-assets
 
-      # For backend test groups that execute eSASS tasks (esass-phot-lc-misc, esass-spec, sourcetools-physics),
-      #  cache the ~1.3 GB eROSITA DR1 CalDB tree on the runner's local SSD (/tmp/erosita_caldb4DR1) so eSASS
-      #  performs random-access FITS reads against native local storage without copying 513 files individually
-      #  over FUSE S3 on every run
+      # For backend test groups that execute eSASS tasks (esass-phot-lc-misc, esass-spec, xspec-fit, and
+      #  sourcetools-physics), cache the ~1.3 GB eROSITA DR1 CalDB tree on the runner's local SSD
+      #  (/tmp/erosita_caldb4DR1) so eSASS performs random-access FITS reads against native local storage
+      #  without copying 513 files individually over FUSE S3 on every run
       - name: Cache eROSITA DR1 CalDB for eSASS test groups
         id: cache-erosita-caldb
         if: matrix.test-group.needs_esass
