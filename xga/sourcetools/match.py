@@ -15,7 +15,6 @@ import numpy as np
 import pandas as pd
 from astropy.coordinates import SkyCoord
 from astropy.units.quantity import Quantity
-from exceptiongroup import ExceptionGroup
 from pandas import DataFrame
 from regions import PixelRegion, Regions, SkyRegion
 from tqdm import tqdm
@@ -1421,9 +1420,11 @@ def region_match(
                 pool.close()  # No more tasks can be added to the pool
                 pool.join()  # Joins the pool, the code will only move on once the pool is empty.
 
-            # If any errors occurred during the matching process, they are all raised here as a grouped exception
+            # If any errors occurred during the matching process, they are all raised here as a grouped exception.
+            #  BaseExceptionGroup accepts list[BaseException] from multiprocessing error_callback and automatically
+            #  instantiates an ExceptionGroup when all collected errors derive from Exception
             if len(search_errors) != 0:
-                raise ExceptionGroup(
+                raise BaseExceptionGroup(
                     "The following exceptions were raised in the multi-threaded region finder", search_errors
                 )
 
