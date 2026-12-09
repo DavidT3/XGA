@@ -337,10 +337,12 @@ class Spectrum(BaseProduct):
     def _rel_spec_path(spec_file: str, target_path: str) -> str:
         """
         Compute the path to an associated spectral file (RMF, ARF, or background spectrum) relative to the
-        directory containing the spectrum file itself. XSPEC resolves relative 'RESPFILE', 'ANCRFILE', and
-        'BACKFILE' header paths relative to the spectrum file's directory, so storing relative paths makes
-        XGA output directories portable across machines and directory layouts while still supporting associated
-        files located in other directories.
+        directory containing the spectrum file itself. Storing relative paths in 'RESPFILE', 'ANCRFILE', and
+        'BACKFILE' headers makes XGA output directories portable across machines, containers, and directory layouts
+        while still supporting associated files located in other directories. Note that XSPEC's native 'data'
+        command resolves relative header paths against XSPEC's current working directory rather than the spectrum's
+        directory, so 'xga/xspec_scripts/xga_extract.tcl' wraps XSPEC's 'data' command in TCL to temporarily 'cd'
+        into each spectrum file's directory when loading it.
 
         :param str spec_file: The path to the spectrum file whose header is being written or checked.
         :param str target_path: The path to the associated RMF, ARF, or background spectrum file.
@@ -348,7 +350,10 @@ class Spectrum(BaseProduct):
             os.path.relpath raises a ValueError across different filesystem drives).
         :rtype: str
         """
-        # Resolve the directory containing the spectrum file and the absolute path of the target file
+        # Resolve the directory containing the spectrum file and the absolute path of the target file. Because XSPEC's
+        #  built-in 'data' command resolves relative 'RESPFILE', 'ANCRFILE', and 'BACKFILE' header paths relative to
+        #  XSPEC's current working directory at the moment 'data' runs, xga/xspec_scripts/xga_extract.tcl wraps 'data'
+        #  to temporarily 'cd' into the spectrum file's directory (spec_dir) while loading each spectrum
         spec_dir = os.path.dirname(os.path.abspath(spec_file))
         abs_target = os.path.abspath(target_path)
         try:
@@ -382,7 +387,11 @@ class Spectrum(BaseProduct):
                     del spec_fits["SPECTRUM"].header["BACKFILE"]
 
                 # Write each non-empty response and background file path relative to the directory containing the
-                #  spectrum file so the spectrum remains portable across machines, containers, and directory moves
+                #  spectrum file (see issue #551) so the spectrum remains portable across machines, containers, and
+                #  directory moves. Note that XSPEC's native 'data' command resolves relative header paths from
+                #  XSPEC's current working directory rather than the spectrum's directory, so
+                #  'xga/xspec_scripts/xga_extract.tcl' wraps 'data' in TCL to temporarily 'cd' into the spectrum's
+                #  directory when loading it
                 if self._rmf != "":
                     spec_fits["SPECTRUM"].header["RESPFILE"] = self._rel_spec_path(self._path, self._rmf)
                 if self._arf != "":
