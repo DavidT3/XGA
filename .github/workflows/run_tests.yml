@@ -96,7 +96,7 @@ jobs:
           import os
           import subprocess
 
-          # Define the full set of supported Python versions for core tests and all 6 backend test groups
+          # Define the full set of supported Python versions for core tests and all 7 backend test groups
           all_core_versions = ["3.11", "3.12", "3.14", "3.15"]
           all_backend_groups = [
               {
@@ -123,7 +123,7 @@ jobs:
                   "name": "xspec-general-fit",
                   "tests": "find tests/test_xspec -name 'test_fit_general.py' | sort",
                   # xspec-general-fit runs fits that invoke eSASS srctool_spectrum via
-                  # _pregen_spectra for eROSITA spectral fitting, so it
+                  #  _pregen_spectra for eROSITA spectral fitting, so it
                   #  requires the locally cached eROSITA DR1 CalDB tree
                   "needs_esass": True,
               },
@@ -131,7 +131,7 @@ jobs:
                   "name": "xspec-profile-fit",
                   "tests": "find tests/test_xspec -name 'test_fit_profile.py' | sort",
                   # xspec-profile-fit runs fits that invoke eSASS srctool_spectrum via
-                  # _pregen_spectra for eROSITA spectral fitting, so it
+                  #  _pregen_annular_spectra for eROSITA spectral fitting, so it
                   #  requires the locally cached eROSITA DR1 CalDB tree
                   "needs_esass": True,
               },
@@ -541,7 +541,7 @@ jobs:
 
   # Download all parallel-mode .coverage.* artifacts produced by the core and backend test jobs in the
   #  current run, backfill any test-group coverage artifacts that were skipped in a failed-only rerun
-  #  from the most recent completed workflow runs on the same branch, verify that all 10 full-suite
+  #  from the most recent completed workflow runs on the same branch, verify that all 11 full-suite
   #  coverage artifacts are present, combine them into a single coverage database, print a summary
   #  report, export coverage.xml, and upload the combined report to Codecov
   coverage-report:
@@ -574,7 +574,7 @@ jobs:
           merge-multiple: true
       # When 'rerun-failed-tests' ('failed-only') was executed to finish a prior full suite run, download
       #  the coverage-* artifacts for the already-passing test groups from the most recent prior completed
-      #  runs on the same branch and require that all 10 expected full-suite coverage files are present
+      #  runs on the same branch and require that all 11 expected full-suite coverage files are present
       #  before combining and reporting to Codecov
       - name: Backfill missing coverage artifacts from prior runs on branch
         env:
@@ -661,7 +661,7 @@ jobs:
                                   if len(glob.glob(expected_artifacts[art_name])) > 0:
                                       missing.remove(art_name)
 
-              # Coverage is only meaningful when all 10 test groups across the full test suite are present;
+              # Coverage is only meaningful when all 11 test groups across the full test suite are present;
               #  fail the job if any expected coverage artifact is still missing
               if missing:
                   print(
