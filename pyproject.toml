@@ -26,6 +26,7 @@ dependencies = [
     "fitsio>=1.2.1",
     "matplotlib>=3.9.0",
     "scipy>=1.14.0",
+    "odrpack>=0.5.0",
     "pyabel>=0.9",
     "emcee>=3.1.6",
     "tabulate>=0.9.0",

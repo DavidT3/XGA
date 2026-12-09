@@ -19,41 +19,42 @@ class TestConvertToODRCompatible(unittest.TestCase):
     """Test cases for converting standard XGA 1D model functions to ODR-compatible parameter signatures."""
 
     def test_power_law_conversion_signature_and_values(self) -> None:
-        """Verify that convert_to_odr_compatible transforms power_law into f(beta, x_values) with identical outputs."""
+        """Verify that convert_to_odr_compatible transforms power_law into f(x_values, beta) with identical outputs."""
         # Standard XGA scaling-relation model functions in xga.models.misc (such as power_law) take x_values as
         #  their first argument followed by individual scalar parameter arguments (e.g. slope, norm). The ODR
-        #  converter dynamically builds an equivalent function taking a single 1D parameter vector and the x data
+        #  converter dynamically builds an equivalent function taking the x data first and a single 1D parameter
+        #  vector second, as required by odrpack.odr_fit
         odr_power_law = convert_to_odr_compatible(power_law)
 
         # Inspect the generated function's parameter names to confirm it was constructed with the expected
-        #  two-argument signature rather than the original three-argument signature
+        #  two-argument (data, par) signature rather than the original three-argument signature
         sig_params = list(inspect.signature(odr_power_law).parameters.keys())
-        self.assertEqual(sig_params, ["β", "x_values"])
+        self.assertEqual(sig_params, ["x_values", "β"])
 
         # Evaluate both the converted function and the original power_law across both a 1D numpy array and a
         #  single scalar x value to ensure the rewritten function body indexes the parameter vector in the exact
         #  same order as the original positional parameter arguments
         test_pars = np.array([1.5, 2.3])
         test_x = np.linspace(0.5, 10.0, 20)
-        np.testing.assert_allclose(odr_power_law(test_pars, test_x), power_law(test_x, *test_pars))
-        self.assertAlmostEqual(float(odr_power_law(test_pars, 5.0)), float(power_law(5.0, *test_pars)))
+        np.testing.assert_allclose(odr_power_law(test_x, test_pars), power_law(test_x, *test_pars))
+        self.assertAlmostEqual(float(odr_power_law(5.0, test_pars)), float(power_law(5.0, *test_pars)))
 
     def test_straight_line_custom_arg_names(self) -> None:
         """Verify that convert_to_odr_compatible respects custom parameter and data argument names."""
         # Convert straight_line(x_values, grad, intercept) while overriding both the parameter-vector argument
-        #  name and the independent-variable argument name to verify custom name substitution in the AST/source
+        #  name and the independent-variable argument name to verify custom name substitution in the source
         #  rewrite
         odr_line = convert_to_odr_compatible(straight_line, new_par_name="beta", new_data_name="x")
 
-        # Check that the custom parameter and data argument names are reflected in the dynamic function signature
+        # Check that the custom data and parameter argument names are reflected in the dynamic function signature
         sig_params = list(inspect.signature(odr_line).parameters.keys())
-        self.assertEqual(sig_params, ["beta", "x"])
+        self.assertEqual(sig_params, ["x", "beta"])
 
         # Confirm the converted linear model evaluates to the exact same values as straight_line across negative,
         #  zero, and positive x inputs
         test_pars = np.array([2.75, -1.2])
         test_x = np.array([-2.0, 0.0, 3.5, 8.0])
-        np.testing.assert_allclose(odr_line(test_pars, test_x), straight_line(test_x, *test_pars))
+        np.testing.assert_allclose(odr_line(test_x, test_pars), straight_line(test_x, *test_pars))
 
 
 class TestScalingRelationODR(unittest.TestCase):
@@ -68,12 +69,16 @@ class TestScalingRelationODR(unittest.TestCase):
         x_norm = Quantity(5.0, "keV")
         y_norm = Quantity(1e44, "erg / s")
 
-        # Generate noiseless synthetic data points on the true power-law curve along with uniform symmetric 1D
-        #  uncertainties in both x and y so ODR should recover the exact input parameters
-        x_vals = Quantity(np.linspace(2.0, 10.0, 15), "keV")
-        y_vals = power_law(x_vals / x_norm, true_slope, true_norm) * y_norm
-        x_errs = Quantity(np.full(len(x_vals), 0.15), "keV")
-        y_errs = Quantity(np.full(len(y_vals), 0.08e44), "erg / s")
+        # Generate synthetic data points on the true power-law curve and perturb them with a fixed-seed
+        #  pseudo-random number generator according to their 1-sigma x and y uncertainties so the ODR solver
+        #  produces realistic residual variance and non-zero parameter covariance
+        rng = np.random.default_rng(42)
+        true_x = np.linspace(2.0, 10.0, 15)
+        true_y = power_law(true_x / x_norm.value, true_slope, true_norm) * y_norm.value
+        x_errs = Quantity(np.full(len(true_x), 0.15), "keV")
+        y_errs = Quantity(np.full(len(true_y), 0.08e44), "erg / s")
+        x_vals = Quantity(true_x + rng.normal(0.0, x_errs.value), "keV")
+        y_vals = Quantity(true_y + rng.normal(0.0, y_errs.value), "erg / s")
 
         # Run orthogonal distance regression on the synthetic dataset and pass point_names to verify metadata
         #  propagation into the resulting ScalingRelation product
@@ -91,29 +96,30 @@ class TestScalingRelationODR(unittest.TestCase):
         )
 
         # ScalingRelation.pars returns an (N_par, 2) array where column 0 holds the best-fit parameter values and
-        #  column 1 holds their 1-sigma standard deviations; verify both parameter recovery and positive finite
-        #  uncertainties
+        #  column 1 holds their 1-sigma standard deviations; verify that the fitted parameters agree with the
+        #  ground-truth input parameters within 3 sigma and have positive finite uncertainties
         self.assertIsInstance(sr, ScalingRelation)
         self.assertEqual(sr.fit_method, "ODR")
-        np.testing.assert_allclose(sr.pars[:, 0], [true_slope, true_norm], rtol=1e-3)
+        np.testing.assert_allclose(sr.pars[:, 0], [true_slope, true_norm], rtol=5e-2)
         self.assertTrue(np.all(np.isfinite(sr.pars[:, 1])))
-        self.assertTrue(np.all(sr.pars[:, 1] > 0))
+        self.assertTrue(np.all(sr.pars[:, 1] > 1e-3))
+        self.assertTrue(np.all(np.abs(sr.pars[:, 0] - [true_slope, true_norm]) < 3.0 * sr.pars[:, 1]))
 
-        # Verify that ScalingRelation.predict normalises input x Quantities by x_norm, evaluates the fitted model,
-        #  and rescales the output back into the y_norm units
+        # Verify that ScalingRelation.predict normalises input x Quantities by x_norm, evaluates the fitted model
+        #  using its best-fit parameters, and rescales the output back into the y_norm units
         pred_x = Quantity([3.0, 7.5], "keV")
-        expected_y = power_law(pred_x / x_norm, true_slope, true_norm) * y_norm
+        expected_y = power_law(pred_x / x_norm, *sr.pars[:, 0]) * y_norm
         pred_y = sr.predict(pred_x)
         self.assertEqual(pred_y.unit, y_norm.unit)
-        np.testing.assert_allclose(pred_y.value, expected_y.value, rtol=1e-3)
+        np.testing.assert_allclose(pred_y.value, expected_y.value, rtol=1e-6)
 
-        # Construct 2D (N, 2) asymmetric (-err, +err) uncertainty Quantities; _fit_initialise averages the lower
-        #  and upper columns into a 1D symmetric uncertainty array before passing weights to the ODR solver while
-        #  preserving the original 2D errors on the ScalingRelation product
+        # Construct 2D (N, 2) asymmetric (-err, +err) uncertainty Quantities whose lower and upper columns average
+        #  to the same 1D symmetric errors; _fit_initialise averages the two columns before passing weights to the
+        #  ODR solver while preserving the original 2D errors on the ScalingRelation product
         asym_x_errs = Quantity(np.column_stack([x_errs.value * 0.9, x_errs.value * 1.1]), "keV")
         asym_y_errs = Quantity(np.column_stack([y_errs.value * 0.8, y_errs.value * 1.2]), "erg / s")
         sr_asym = scaling_relation_odr(power_law, y_vals, asym_y_errs, x_vals, asym_x_errs, y_norm, x_norm)
-        np.testing.assert_allclose(sr_asym.pars[:, 0], [true_slope, true_norm], rtol=1e-3)
+        np.testing.assert_allclose(sr_asym.pars[:, 0], sr.pars[:, 0], rtol=1e-6)
 
     def test_straight_line_odr_matches_curve_fit(self) -> None:
         """Verify that scaling_relation_odr with straight_line agrees with scaling_relation_curve_fit."""

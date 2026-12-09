@@ -7,8 +7,8 @@ from collections.abc import Callable
 from warnings import warn
 
 import numpy as np
-import scipy.odr as odr
 from astropy.units import Quantity, UnitConversionError
+from odrpack import odr_fit
 from scipy.optimize import curve_fit
 
 from ..exceptions import XGAFunctionConversionError, XGAOptionalDependencyError
@@ -298,12 +298,12 @@ def scaling_relation_odr(
     y_en_bounds: Quantity | None = None,
 ) -> ScalingRelation:
     """
-    A function to fit a scaling relation with the scipy orthogonal distance regression implementation, generate
+    A function to fit a scaling relation with the odrpack orthogonal distance regression implementation, generate
     an XGA ScalingRelation product, and return it.
 
     :param FunctionType model_func: The function object of the model you wish to fit. PLEASE NOTE, the function must
         be defined in the style used in xga.models.misc; i.e. powerlaw(x: np.ndarray, k: float, a: float), where
-        the first argument is for x values, and the following arguments are all fit parameters. The scipy ODR
+        the first argument is for x values, and the following arguments are all fit parameters. The odrpack ODR
         implementation requires functions of a different style, and I try to automatically convert the input function
         to that style, but to help that please avoid using one letter parameter names in any custom function you might
         want to use.
@@ -352,35 +352,31 @@ def scaling_relation_odr(
         y_values, y_errs, x_values, x_errs, y_norm, x_norm, point_names=point_names, third_dim=third_dim_info
     )
 
-    # Immediately faced with a problem, because scipy's ODR is naff and wants functions defined like
-    #  blah(par_vector, x_values), which is completely different to my standard definition of models in this module.
-    # I don't want the user to have to define things differently for this fit function, so I'm gonna try and
-    #  dynamically redefine function models passed in here...
+    # Convert the input model function from XGA's standard multi-argument signature f(x_values, par1, par2, ...) into
+    #  odrpack's expected two-argument signature f(x_values, par_vector)
     converted_model_func = convert_to_odr_compatible(model_func)
 
-    # The first thing I want to do is check that the newly converted function gives the same result for a
-    #  simple test as the original model
-    if model_func(5, *start_pars) != converted_model_func(start_pars, 5):
+    # Verify that the newly converted function gives the exact same result for a simple scalar test case as the
+    #  original model function before running the regression
+    if model_func(5, *start_pars) != converted_model_func(5, start_pars):
         raise XGAFunctionConversionError(
             "I attempted to convert the input model function to the standard"
             " required by ODR, but it is not returning the same value as the "
             "original for this test case."
         )
 
-    # Then we define a scipy odr model
-    odr_model = odr.Model(converted_model_func)
+    # Run orthogonal distance regression via odrpack.odr_fit; weights in ODRPACK are inverse variances (1 / sigma^2),
+    #  matching how scipy.odr.RealData converted standard deviations into weights
+    fit_results = odr_fit(
+        converted_model_func,
+        x_fit_data.value,
+        y_fit_data.value,
+        np.asarray(start_pars, dtype=float),
+        weight_x=1.0 / (x_fit_errs.value**2),
+        weight_y=1.0 / (y_fit_errs.value**2),
+    )
 
-    # And a RealData (which takes the errors as the proper standard deviations of the data)
-    odr_data = odr.RealData(x_fit_data, y_fit_data, x_fit_errs, y_fit_errs)
-
-    # Now we instantiate the ODR class with our model and data. This is currently basically ripped from the example
-    #  given in the scipy ODR documentation
-    odr_obj = odr.ODR(odr_data, odr_model, beta0=start_pars)
-
-    # Actually run the fit, and grab the output
-    fit_results = odr_obj.run()
-
-    # And from here, with this output object, I just read out the parameter values, along with the standard dev
+    # Extract the best-fit parameter values and their 1-sigma standard deviations from the OdrResult object
     fit_par = fit_results.beta
     fit_par_err = fit_results.sd_beta
 
