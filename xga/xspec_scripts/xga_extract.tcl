@@ -1,9 +1,55 @@
-#  This code is a part of XMM: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (david.turner@sussex.ac.uk) 15/06/2020, 15:37. Copyright (c) David J Turner
+#  This code is a part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
+#  Last modified by David J Turner (djturner@umbc.edu) 08/12/2026, 21:35. Copyright (c) The Contributors
 
 # This script writes a LOT of information about loaded spectra and current fit results to various csv files
 # Inspired by the writefits script packaged with XSPEC, it will also calculate and write the current UNABSORBED
 #  luminosities to the file for input energy ranges.
+
+#################################################
+# Wrapping XSPEC's built-in 'data' command
+#################################################
+# XGA writes 'RESPFILE', 'ANCRFILE', and 'BACKFILE' paths in SPECTRUM FITS headers relative to the directory
+#  containing the spectrum file (see Spectrum._rel_spec_path and Spectrum._update_spec_headers in xga/products/spec.py,
+#  and issue #551) so that generated XGA output directories remain portable across machines, containers, and directory
+#  moves.
+# However, XSPEC's native 'data' command resolves relative paths in 'RESPFILE', 'ANCRFILE', and 'BACKFILE' headers
+#  relative to XSPEC's current working directory at the moment 'data' executes, NOT relative to the directory of the
+#  spectrum file being loaded. Furthermore, a single shell 'cd' before launching XSPEC is not sufficient because
+#  multi-observation fits load spectra from multiple per-ObsID directories (e.g. xga_output/xmm/<obs_id>/).
+# Because every XGA fitting script template (general_xspec_fit.xcm, crossarf_xspec_fit.xcm) sources this file at
+#  startup before loading any spectra, we rename XSPEC's built-in 'data' command to '_xspec_orig_data' and define a
+#  TCL wrapper procedure named 'data' that:
+#  1. Saves XSPEC's current working directory.
+#  2. Checks whether the final argument passed to 'data' (e.g. 'data 1:1 <spec_path>') is an existing file on disk.
+#     When 'data none' (or similar non-file syntax) is called, [file exists $last_arg] is false and the arguments
+#     are passed through unmodified.
+#  3. Normalizes the spectrum file path to an absolute path BEFORE changing directories so that:
+#     (a) relative spectrum paths (such as 'tests/test_data/xga_output/...') still resolve after 'cd', and
+#     (b) XSPEC records the full path (including the parent '<obs_id>' or 'combined' directory name) for
+#         '[tcloutr filename $spec_i]', which xga_extract writes to the SPEC_PATH column of '*_info.csv' and
+#         xga/xspec/run.py parses to match results back to Spectrum instances.
+#  4. Temporarily changes XSPEC's working directory ('cd [file dirname $abs_arg]') to the spectrum file's directory
+#     while invoking '_xspec_orig_data', so XSPEC resolves the relative 'RESPFILE', 'ANCRFILE', and 'BACKFILE'
+#     header entries from that directory.
+#  5. Always restores the original working directory ('cd $cur_dir') before returning or propagating any error.
+if {[info commands _xspec_orig_data] == ""} {
+    rename data _xspec_orig_data
+    proc data {args} {
+        set cur_dir [pwd]
+        set last_arg [lindex $args end]
+        if {[file exists $last_arg]} {
+            set abs_arg [file normalize $last_arg]
+            cd [file dirname $abs_arg]
+            set args [lreplace $args end end $abs_arg]
+        }
+        set code [catch {eval _xspec_orig_data $args} res]
+        cd $cur_dir
+        if {$code != 0} {
+            return -code $code $res
+        }
+        return $res
+    }
+}
 
 proc xga_extract { args } {
     # The first argument should be the prefix for the names of the output files, the second is a list

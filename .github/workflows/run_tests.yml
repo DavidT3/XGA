@@ -36,7 +36,8 @@ on:
           - sas-spec
           - esass-phot-lc-misc
           - esass-spec
-          - xspec-fit
+          - xspec-general-fit
+          - xspec-profile-fit
           - sourcetools-physics
       test_data_tag:
         description: "GitHub Release tag hosting the XGA test data tar.gz assets"
@@ -77,6 +78,7 @@ jobs:
       core-matrix: ${{ steps.resolve.outputs.core_matrix }}
       run-backend: ${{ steps.resolve.outputs.run_backend }}
       backend-matrix: ${{ steps.resolve.outputs.backend_matrix }}
+      run-coverage: ${{ steps.resolve.outputs.run_coverage }}
     steps:
       - name: Determine core and backend test matrices
         id: resolve
@@ -94,7 +96,7 @@ jobs:
           import os
           import subprocess
 
-          # Define the full set of supported Python versions for core tests and all 6 backend test groups
+          # Define the full set of supported Python versions for core tests and all 7 backend test groups
           all_core_versions = ["3.11", "3.12", "3.14", "3.15"]
           all_backend_groups = [
               {
@@ -118,9 +120,20 @@ jobs:
                   "needs_esass": True,
               },
               {
-                  "name": "xspec-fit",
-                  "tests": "find tests/test_xspec -name 'test_fit_*.py' | sort",
-                  "needs_esass": False,
+                  "name": "xspec-general-fit",
+                  "tests": "find tests/test_xspec -name 'test_fit_general.py' | sort",
+                  # xspec-general-fit runs fits that invoke eSASS srctool_spectrum via
+                  #  _pregen_spectra for eROSITA spectral fitting, so it
+                  #  requires the locally cached eROSITA DR1 CalDB tree
+                  "needs_esass": True,
+              },
+              {
+                  "name": "xspec-profile-fit",
+                  "tests": "find tests/test_xspec -name 'test_fit_profile.py' | sort",
+                  # xspec-profile-fit runs fits that invoke eSASS srctool_spectrum via
+                  #  _pregen_annular_spectra for eROSITA spectral fitting, so it
+                  #  requires the locally cached eROSITA DR1 CalDB tree
+                  "needs_esass": True,
               },
               {
                   "name": "sourcetools-physics",
@@ -194,12 +207,10 @@ jobs:
                   }
                   print(f"Failed/cancelled jobs in run {prev_run_id}: {sorted(failed_job_names)}")
 
-                  # Match core Python version jobs (also mapping a legacy Python 3.10 failure to 3.11)
+                  # Match core Python version jobs
                   for ver in all_core_versions:
                       job_name = f"Core and Product Tests (Python {ver})"
-                      if job_name in failed_job_names or (
-                          ver == "3.11" and "Core and Product Tests (Python 3.10)" in failed_job_names
-                      ):
+                      if job_name in failed_job_names:
                           selected_core.append(ver)
 
                   # Match backend test group jobs
@@ -210,14 +221,20 @@ jobs:
 
           run_core = "true" if len(selected_core) > 0 else "false"
           run_backend = "true" if len(selected_backend) > 0 else "false"
+          # Only run coverage combination and Codecov reporting for full test suite runs ('all') or
+          #  failed-test reruns ('failed-only') that complete a full test suite run across the branch;
+          #  targeted partial runs ('core-all', 'backend-all', or individual backend groups) skip coverage
+          run_coverage = "true" if target in {"all", "failed-only"} else "false"
           print(f"Target '{target}' resolved: run_core={run_core} ({selected_core}), "
-                f"run_backend={run_backend} ({[g['name'] for g in selected_backend]})")
+                f"run_backend={run_backend} ({[g['name'] for g in selected_backend]}), "
+                f"run_coverage={run_coverage}")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out_f:
               out_f.write(f"run_core={run_core}\n")
               out_f.write(f"core_matrix={json.dumps(selected_core)}\n")
               out_f.write(f"run_backend={run_backend}\n")
               out_f.write(f"backend_matrix={json.dumps(selected_backend)}\n")
+              out_f.write(f"run_coverage={run_coverage}\n")
           EOF
 
   # Run core unit, product, source, sample, retrieval, and model tests against the pre-generated xga_output
@@ -280,12 +297,21 @@ jobs:
           done
           ls -lh /tmp/xga-release-assets
 
+      # Cache the ~1.3 GB eROSITA DR1 CalDB tree on the runner's local SSD (/tmp/erosita_caldb4DR1) because
+      #  core-and-product-tests executes TestBaseSample (which wipes xga_output in setUpClass and runs eSASS
+      #  expmap during obs_check on A3158 candidate tiles) and TestBaseSource (which runs evtool_image, expmap,
+      #  and srctool_spectrum), all of which perform random-access FITS reads against eROSITA calibration files
+      - name: Cache eROSITA DR1 CalDB for core and product tests
+        id: cache-erosita-caldb
+        uses: actions/cache@v6
+        with:
+          path: /tmp/erosita_caldb4DR1
+          key: erosita-caldb4dr1-v1
+
       # Install Mountpoint for Amazon S3 without an unconditional apt-get update (falling back to apt-get
       #  only if dpkg reports missing dependencies) and mount the public s3://nasa-heasarc bucket (us-east-1)
-      #  read-only with a local disk cache and indefinite metadata caching. Because core-and-product-tests
-      #  only verifies that the eSASS CalDB directory exists for ESASS_AVAIL detection and never runs eSASS
-      #  tasks, we bind-mount /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 directly into the container without
-      #  copying 1.3 GB of calibration files across the FUSE boundary
+      #  read-only with a local disk cache and indefinite metadata caching. If /tmp/erosita_caldb4DR1 was not
+      #  restored from actions/cache, populate it from the S3 mount so eSASS tasks read from local SSD storage
       - name: Mount public nasa-heasarc S3 bucket for mission calibration files
         run: |
           wget -q https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.deb -O /tmp/mount-s3.deb
@@ -302,17 +328,21 @@ jobs:
             --metadata-ttl indefinite \
             nasa-heasarc /tmp/nasa-heasarc
           ls -la /tmp/nasa-heasarc/xmm/data/CCF | head -n 5
-          ls -la /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 | head -n 5
+          if [ "${{ steps.cache-erosita-caldb.outputs.cache-hit }}" != "true" ] || [ -z "$(ls -A /tmp/erosita_caldb4DR1 2>/dev/null)" ]; then
+            rm -rf /tmp/erosita_caldb4DR1
+            cp -r /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 /tmp/erosita_caldb4DR1
+          fi
+          ls -la /tmp/erosita_caldb4DR1
 
       # Pull the NASA Fornax high-energy astrophysics container image from GHCR
       - name: Pull NASA Fornax HEA container image
         run: docker pull "${FORNAX_IMAGE}"
 
       # Mount the checked-out repository at /workspace, the release tarballs and cached APEC tables at /ci-assets,
-      #  and the S3-mounted XMM CCF and eROSITA CalDB directories inside fornax-hea, create a fresh micromamba
-      #  Python environment for the matrix Python version, extract the test dataset archives, source the unified
-      #  mission setup script, dynamically set num_cores in xga.cfg to the runner's CPU count, and automatically
-      #  discover and run all core, product, source, sample, and model tests
+      #  the S3-mounted XMM CCF directory, and the locally cached eROSITA CalDB directory inside fornax-hea, create
+      #  a fresh micromamba Python environment for the matrix Python version, extract the test dataset archives,
+      #  source the unified mission setup script, dynamically set num_cores in xga.cfg to the runner's CPU count,
+      #  and automatically discover and run all core, product, source, sample, and model tests
       - name: Run core and product tests in Fornax container
         run: |
           sudo chmod -R a+rwX "${GITHUB_WORKSPACE}"
@@ -320,7 +350,7 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/workspace" \
             -v "/tmp/xga-release-assets:/ci-assets:ro" \
             -v "/tmp/nasa-heasarc/xmm/data/CCF:/opt/support-data/xmm_ccf:ro" \
-            -v "/tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
+            -v "/tmp/erosita_caldb4DR1:/opt/support-data/erosita_caldb4DR1:ro" \
             -w /workspace \
             "${FORNAX_IMAGE}" \
             bash -eo pipefail -c "
@@ -346,13 +376,17 @@ jobs:
                 \${CORE_TEST_FILES}
             "
 
-      # Upload the parallel-mode coverage file produced by this Python version for later combination
+      # Upload the parallel-mode coverage file produced by this Python version for later combination.
+      #  Because coverage files start with a leading dot (.coverage.*), include-hidden-files must be enabled
+      #  for actions/upload-artifact@v7, and if-no-files-found is set to error so missing coverage data fails
+      #  the job rather than silently uploading 0 files
       - name: Upload core and product test coverage data
         uses: actions/upload-artifact@v7
         with:
           name: coverage-core-and-products-py${{ matrix.python-version }}
           path: .coverage.core-and-products.py${{ matrix.python-version }}*
-          if-no-files-found: ignore
+          include-hidden-files: true
+          if-no-files-found: error
 
   # Run the SAS, eSASS, XSPEC, and sourcetools generation/fitting test groups across up to 6 parallel
   #  runners (or the subset selected by select-test-groups) so each test group finishes well under
@@ -410,10 +444,10 @@ jobs:
           done
           ls -lh /tmp/xga-release-assets
 
-      # For backend test groups that execute eSASS tasks (esass-phot-lc-misc, esass-spec, sourcetools-physics),
-      #  cache the ~1.3 GB eROSITA DR1 CalDB tree on the runner's local SSD (/tmp/erosita_caldb4DR1) so eSASS
-      #  performs random-access FITS reads against native local storage without copying 513 files individually
-      #  over FUSE S3 on every run
+      # For backend test groups that execute eSASS tasks (esass-phot-lc-misc, esass-spec, xspec-*-fit, and
+      #  sourcetools-physics), cache the ~1.3 GB eROSITA DR1 CalDB tree on the runner's local SSD
+      #  (/tmp/erosita_caldb4DR1) so eSASS performs random-access FITS reads against native local storage
+      #  without copying 513 files individually over FUSE S3 on every run
       - name: Cache eROSITA DR1 CalDB for eSASS test groups
         id: cache-erosita-caldb
         if: matrix.test-group.needs_esass
@@ -491,23 +525,37 @@ jobs:
                 \${BACKEND_TEST_FILES}
             "
 
+      # Upload the parallel-mode coverage file produced by this backend test group. Because coverage files
+      #  start with a leading dot (.coverage.*), include-hidden-files must be enabled for
+      #  actions/upload-artifact@v7, and if-no-files-found is set to error so missing coverage data fails
+      #  the job rather than silently uploading 0 files
       - name: Upload backend test group coverage data
         uses: actions/upload-artifact@v7
         with:
           name: coverage-backend-${{ matrix.test-group.name }}
           path: .coverage.backend.${{ matrix.test-group.name }}*
-          if-no-files-found: ignore
+          include-hidden-files: true
+          if-no-files-found: error
 
   # Download all parallel-mode .coverage.* artifacts produced by the core and backend test jobs in the
-  #  current run, backfill any test-group coverage artifacts that were skipped in a targeted/partial run
-  #  from the most recent completed workflow runs on the same branch, combine them into a single coverage
-  #  database, print a summary report, export coverage.xml, and upload the combined report to Codecov
+  #  current run, backfill any test-group coverage artifacts that were skipped in a failed-only rerun
+  #  from the most recent completed workflow runs on the same branch, verify that all 11 full-suite
+  #  coverage artifacts are present, combine them into a single coverage database, print a summary
+  #  report, export coverage.xml, and upload the combined report to Codecov
   coverage-report:
     name: Combine Coverage Reports
     runs-on: ubuntu-latest
     needs: [select-test-groups, core-and-product-tests, backend-generation-and-fitting]
+    # Only run when coverage reporting is enabled for this target ('all' or 'failed-only'), neither test
+    #  job failed or was cancelled (each must be 'success' or 'skipped'), and at least one test job
+    #  succeeded in the current workflow run
     if: >-
       always() &&
+      !cancelled() &&
+      needs.select-test-groups.result == 'success' &&
+      needs.select-test-groups.outputs.run-coverage == 'true' &&
+      contains(fromJSON('["success", "skipped"]'), needs.core-and-product-tests.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.backend-generation-and-fitting.result) &&
       (needs.core-and-product-tests.result == 'success' || needs.backend-generation-and-fitting.result == 'success')
     steps:
       - uses: actions/checkout@v7
@@ -522,10 +570,10 @@ jobs:
         with:
           pattern: coverage-*
           merge-multiple: true
-      # When only a subset of test groups was executed in the current run (e.g. via 'rerun-failed-tests'
-      #  or a targeted workflow_dispatch selection), download any missing coverage-* artifacts from the
-      #  most recent prior completed runs on the same branch so 'coverage combine' and Codecov receive
-      #  the complete suite coverage
+      # When 'rerun-failed-tests' ('failed-only') was executed to finish a prior full suite run, download
+      #  the coverage-* artifacts for the already-passing test groups from the most recent prior completed
+      #  runs on the same branch and require that all 11 expected full-suite coverage files are present
+      #  before combining and reporting to Codecov
       - name: Backfill missing coverage artifacts from prior runs on branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -537,9 +585,13 @@ jobs:
           import glob
           import json
           import os
+          from pathlib import Path
+          import shutil
           import subprocess
+          import sys
+          import tempfile
 
-          # Map each expected artifact name to its local .coverage.* glob pattern
+          # Map each expected artifact name across the full test suite to its local .coverage.* glob pattern
           expected_artifacts = {
               "coverage-core-and-products-py3.11": ".coverage.core-and-products.py3.11*",
               "coverage-core-and-products-py3.12": ".coverage.core-and-products.py3.12*",
@@ -549,7 +601,8 @@ jobs:
               "coverage-backend-sas-spec": ".coverage.backend.sas-spec*",
               "coverage-backend-esass-phot-lc-misc": ".coverage.backend.esass-phot-lc-misc*",
               "coverage-backend-esass-spec": ".coverage.backend.esass-spec*",
-              "coverage-backend-xspec-fit": ".coverage.backend.xspec-fit*",
+              "coverage-backend-xspec-general-fit": ".coverage.backend.xspec-general-fit*",
+              "coverage-backend-xspec-profile-fit": ".coverage.backend.xspec-profile-fit*",
               "coverage-backend-sourcetools-physics": ".coverage.backend.sourcetools-physics*",
           }
 
@@ -587,20 +640,33 @@ jobs:
                   }
 
                   # Batch all missing artifacts available in this prior run into a single 'gh run download'
-                  #  invocation with multiple '--name' flags rather than spawning one CLI call per artifact
+                  #  invocation into a temporary directory. Because 'gh run download' extracts multiple
+                  #  artifacts into per-artifact subdirectories when more than one '--name' flag is given,
+                  #  move all extracted .coverage.* files into the current working directory afterwards
                   to_download = [art_name for art_name in missing if art_name in avail_names]
                   if to_download:
                       print(f"Downloading {to_download} from prior run {run_id} on branch '{branch}'...")
-                      dl_cmd = ["gh", "run", "download", str(run_id), "--repo", repo, "--dir", "."]
-                      for art_name in to_download:
-                          dl_cmd.extend(["--name", art_name])
-                      res = subprocess.run(dl_cmd, check=False)
-                      if res.returncode == 0:
+                      with tempfile.TemporaryDirectory(prefix="xga_cov_backfill_") as tmp_dl_dir:
+                          dl_cmd = ["gh", "run", "download", str(run_id), "--repo", repo, "--dir", tmp_dl_dir]
                           for art_name in to_download:
-                              missing.remove(art_name)
+                              dl_cmd.extend(["--name", art_name])
+                          res = subprocess.run(dl_cmd, check=False)
+                          if res.returncode == 0:
+                              for cov_file in Path(tmp_dl_dir).rglob(".coverage.*"):
+                                  if cov_file.is_file():
+                                      shutil.move(str(cov_file), os.path.join(".", cov_file.name))
+                              for art_name in list(to_download):
+                                  if len(glob.glob(expected_artifacts[art_name])) > 0:
+                                      missing.remove(art_name)
 
+              # Coverage is only meaningful when all 11 test groups across the full test suite are present;
+              #  fail the job if any expected coverage artifact is still missing
               if missing:
-                  print(f"Could not backfill the following artifacts from prior runs: {missing}")
+                  print(
+                      f"Error: Incomplete test suite coverage; could not find or backfill artifacts: {missing}",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
           EOF
       - name: Combine and report coverage
         run: |
@@ -610,17 +676,20 @@ jobs:
             coverage report --skip-covered
             coverage xml
           else
-            echo "No coverage files found to combine."
+            echo "Error: No coverage files found to combine." >&2
+            exit 1
           fi
-      # Upload the combined coverage.xml report to Codecov using the repository's CODECOV_TOKEN secret
+      # Upload the combined coverage.xml report to Codecov using the repository's CODECOV_TOKEN secret,
+      #  and fail the job if Codecov upload or report parsing encounters an error
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage.xml
+          fail_ci_if_error: true
       - name: Upload combined coverage XML
         uses: actions/upload-artifact@v7
         with:
           name: coverage-combined-xml
           path: coverage.xml
-          if-no-files-found: ignore
+          if-no-files-found: error
