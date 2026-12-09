@@ -207,12 +207,10 @@ jobs:
                   }
                   print(f"Failed/cancelled jobs in run {prev_run_id}: {sorted(failed_job_names)}")
 
-                  # Match core Python version jobs (also mapping a legacy Python 3.10 failure to 3.11)
+                  # Match core Python version jobs
                   for ver in all_core_versions:
                       job_name = f"Core and Product Tests (Python {ver})"
-                      if job_name in failed_job_names or (
-                          ver == "3.11" and "Core and Product Tests (Python 3.10)" in failed_job_names
-                      ):
+                      if job_name in failed_job_names:
                           selected_core.append(ver)
 
                   # Match backend test group jobs
