@@ -77,6 +77,7 @@ jobs:
       core-matrix: ${{ steps.resolve.outputs.core_matrix }}
       run-backend: ${{ steps.resolve.outputs.run_backend }}
       backend-matrix: ${{ steps.resolve.outputs.backend_matrix }}
+      run-coverage: ${{ steps.resolve.outputs.run_coverage }}
     steps:
       - name: Determine core and backend test matrices
         id: resolve
@@ -213,14 +214,20 @@ jobs:
 
           run_core = "true" if len(selected_core) > 0 else "false"
           run_backend = "true" if len(selected_backend) > 0 else "false"
+          # Only run coverage combination and Codecov reporting for full test suite runs ('all') or
+          #  failed-test reruns ('failed-only') that complete a full test suite run across the branch;
+          #  targeted partial runs ('core-all', 'backend-all', or individual backend groups) skip coverage
+          run_coverage = "true" if target in {"all", "failed-only"} else "false"
           print(f"Target '{target}' resolved: run_core={run_core} ({selected_core}), "
-                f"run_backend={run_backend} ({[g['name'] for g in selected_backend]})")
+                f"run_backend={run_backend} ({[g['name'] for g in selected_backend]}), "
+                f"run_coverage={run_coverage}")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out_f:
               out_f.write(f"run_core={run_core}\n")
               out_f.write(f"core_matrix={json.dumps(selected_core)}\n")
               out_f.write(f"run_backend={run_backend}\n")
               out_f.write(f"backend_matrix={json.dumps(selected_backend)}\n")
+              out_f.write(f"run_coverage={run_coverage}\n")
           EOF
 
   # Run core unit, product, source, sample, retrieval, and model tests against the pre-generated xga_output
@@ -362,13 +369,17 @@ jobs:
                 \${CORE_TEST_FILES}
             "
 
-      # Upload the parallel-mode coverage file produced by this Python version for later combination
+      # Upload the parallel-mode coverage file produced by this Python version for later combination.
+      #  Because coverage files start with a leading dot (.coverage.*), include-hidden-files must be enabled
+      #  for actions/upload-artifact@v7, and if-no-files-found is set to error so missing coverage data fails
+      #  the job rather than silently uploading 0 files
       - name: Upload core and product test coverage data
         uses: actions/upload-artifact@v7
         with:
           name: coverage-core-and-products-py${{ matrix.python-version }}
           path: .coverage.core-and-products.py${{ matrix.python-version }}*
-          if-no-files-found: ignore
+          include-hidden-files: true
+          if-no-files-found: error
 
   # Run the SAS, eSASS, XSPEC, and sourcetools generation/fitting test groups across up to 6 parallel
   #  runners (or the subset selected by select-test-groups) so each test group finishes well under
@@ -507,23 +518,37 @@ jobs:
                 \${BACKEND_TEST_FILES}
             "
 
+      # Upload the parallel-mode coverage file produced by this backend test group. Because coverage files
+      #  start with a leading dot (.coverage.*), include-hidden-files must be enabled for
+      #  actions/upload-artifact@v7, and if-no-files-found is set to error so missing coverage data fails
+      #  the job rather than silently uploading 0 files
       - name: Upload backend test group coverage data
         uses: actions/upload-artifact@v7
         with:
           name: coverage-backend-${{ matrix.test-group.name }}
           path: .coverage.backend.${{ matrix.test-group.name }}*
-          if-no-files-found: ignore
+          include-hidden-files: true
+          if-no-files-found: error
 
   # Download all parallel-mode .coverage.* artifacts produced by the core and backend test jobs in the
-  #  current run, backfill any test-group coverage artifacts that were skipped in a targeted/partial run
-  #  from the most recent completed workflow runs on the same branch, combine them into a single coverage
-  #  database, print a summary report, export coverage.xml, and upload the combined report to Codecov
+  #  current run, backfill any test-group coverage artifacts that were skipped in a failed-only rerun
+  #  from the most recent completed workflow runs on the same branch, verify that all 10 full-suite
+  #  coverage artifacts are present, combine them into a single coverage database, print a summary
+  #  report, export coverage.xml, and upload the combined report to Codecov
   coverage-report:
     name: Combine Coverage Reports
     runs-on: ubuntu-latest
     needs: [select-test-groups, core-and-product-tests, backend-generation-and-fitting]
+    # Only run when coverage reporting is enabled for this target ('all' or 'failed-only'), neither test
+    #  job failed or was cancelled (each must be 'success' or 'skipped'), and at least one test job
+    #  succeeded in the current workflow run
     if: >-
       always() &&
+      !cancelled() &&
+      needs.select-test-groups.result == 'success' &&
+      needs.select-test-groups.outputs.run-coverage == 'true' &&
+      contains(fromJSON('["success", "skipped"]'), needs.core-and-product-tests.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.backend-generation-and-fitting.result) &&
       (needs.core-and-product-tests.result == 'success' || needs.backend-generation-and-fitting.result == 'success')
     steps:
       - uses: actions/checkout@v7
@@ -538,10 +563,10 @@ jobs:
         with:
           pattern: coverage-*
           merge-multiple: true
-      # When only a subset of test groups was executed in the current run (e.g. via 'rerun-failed-tests'
-      #  or a targeted workflow_dispatch selection), download any missing coverage-* artifacts from the
-      #  most recent prior completed runs on the same branch so 'coverage combine' and Codecov receive
-      #  the complete suite coverage
+      # When 'rerun-failed-tests' ('failed-only') was executed to finish a prior full suite run, download
+      #  the coverage-* artifacts for the already-passing test groups from the most recent prior completed
+      #  runs on the same branch and require that all 10 expected full-suite coverage files are present
+      #  before combining and reporting to Codecov
       - name: Backfill missing coverage artifacts from prior runs on branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -553,9 +578,13 @@ jobs:
           import glob
           import json
           import os
+          from pathlib import Path
+          import shutil
           import subprocess
+          import sys
+          import tempfile
 
-          # Map each expected artifact name to its local .coverage.* glob pattern
+          # Map each expected artifact name across the full test suite to its local .coverage.* glob pattern
           expected_artifacts = {
               "coverage-core-and-products-py3.11": ".coverage.core-and-products.py3.11*",
               "coverage-core-and-products-py3.12": ".coverage.core-and-products.py3.12*",
@@ -603,20 +632,33 @@ jobs:
                   }
 
                   # Batch all missing artifacts available in this prior run into a single 'gh run download'
-                  #  invocation with multiple '--name' flags rather than spawning one CLI call per artifact
+                  #  invocation into a temporary directory. Because 'gh run download' extracts multiple
+                  #  artifacts into per-artifact subdirectories when more than one '--name' flag is given,
+                  #  move all extracted .coverage.* files into the current working directory afterwards
                   to_download = [art_name for art_name in missing if art_name in avail_names]
                   if to_download:
                       print(f"Downloading {to_download} from prior run {run_id} on branch '{branch}'...")
-                      dl_cmd = ["gh", "run", "download", str(run_id), "--repo", repo, "--dir", "."]
-                      for art_name in to_download:
-                          dl_cmd.extend(["--name", art_name])
-                      res = subprocess.run(dl_cmd, check=False)
-                      if res.returncode == 0:
+                      with tempfile.TemporaryDirectory(prefix="xga_cov_backfill_") as tmp_dl_dir:
+                          dl_cmd = ["gh", "run", "download", str(run_id), "--repo", repo, "--dir", tmp_dl_dir]
                           for art_name in to_download:
-                              missing.remove(art_name)
+                              dl_cmd.extend(["--name", art_name])
+                          res = subprocess.run(dl_cmd, check=False)
+                          if res.returncode == 0:
+                              for cov_file in Path(tmp_dl_dir).rglob(".coverage.*"):
+                                  if cov_file.is_file():
+                                      shutil.move(str(cov_file), os.path.join(".", cov_file.name))
+                              for art_name in list(to_download):
+                                  if len(glob.glob(expected_artifacts[art_name])) > 0:
+                                      missing.remove(art_name)
 
+              # Coverage is only meaningful when all 10 test groups across the full test suite are present;
+              #  fail the job if any expected coverage artifact is still missing
               if missing:
-                  print(f"Could not backfill the following artifacts from prior runs: {missing}")
+                  print(
+                      f"Error: Incomplete test suite coverage; could not find or backfill artifacts: {missing}",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
           EOF
       - name: Combine and report coverage
         run: |
@@ -626,17 +668,20 @@ jobs:
             coverage report --skip-covered
             coverage xml
           else
-            echo "No coverage files found to combine."
+            echo "Error: No coverage files found to combine." >&2
+            exit 1
           fi
-      # Upload the combined coverage.xml report to Codecov using the repository's CODECOV_TOKEN secret
+      # Upload the combined coverage.xml report to Codecov using the repository's CODECOV_TOKEN secret,
+      #  and fail the job if Codecov upload or report parsing encounters an error
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage.xml
+          fail_ci_if_error: true
       - name: Upload combined coverage XML
         uses: actions/upload-artifact@v7
         with:
           name: coverage-combined-xml
           path: coverage.xml
-          if-no-files-found: ignore
+          if-no-files-found: error
