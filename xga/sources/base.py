@@ -4394,7 +4394,7 @@ class BaseSource:
 
                     # Checks for rows that are exact duplicates, this should never happen as far as I can tell, but
                     #  if it did I think it would cause problems so better to be safe and add this.
-                    inven.drop_duplicates(subset=None, keep="first", inplace=True)
+                    inven = inven.drop_duplicates(subset=None, keep="first")
                     # Saves the updated inventory file
                     inven.to_csv(OUTPUT + f"{tel}/{obs_id}/inventory.csv", index=False)
 
@@ -4436,7 +4436,7 @@ class BaseSource:
                     )
                     # Concatenates the series with the inventory dataframe
                     inven = pd.concat([inven, new_line.to_frame().T], ignore_index=True)
-                    inven.drop_duplicates(subset=None, keep="first", inplace=True)
+                    inven = inven.drop_duplicates(subset=None, keep="first")
                     inven.to_csv(OUTPUT + f"{tel}/combined/inventory.csv", index=False)
 
                 # Here we make sure to store a record of the added product in the relevant inventory file
@@ -4484,7 +4484,7 @@ class BaseSource:
                             )
                             # Concatenates the series with the inventory dataframe
                             inven = pd.concat([inven, new_line.to_frame().T], ignore_index=True)
-                            inven.drop_duplicates(subset=None, keep="first", inplace=True)
+                            inven = inven.drop_duplicates(subset=None, keep="first")
                             inven.to_csv(OUTPUT + f"{tel}/combined/inventory.csv", index=False)
 
                         else:
@@ -4513,7 +4513,7 @@ class BaseSource:
 
                             # Checks for rows that are exact duplicates, this should never happen as far as I can
                             #  tell, but if it did I think it would cause problems so better to be safe and add this.
-                            inven.drop_duplicates(subset=None, keep="first", inplace=True)
+                            inven = inven.drop_duplicates(subset=None, keep="first")
                             # Saves the updated inventory file
                             inven.to_csv(OUTPUT + f"{tel}/{comp_po.obs_id}/inventory.csv", index=False)
 
@@ -4537,7 +4537,7 @@ class BaseSource:
                     )
                     # Concatenates the series with the inventory dataframe
                     inven = pd.concat([inven, new_line.to_frame().T], ignore_index=True)
-                    inven.drop_duplicates(subset=None, keep="first", inplace=True)
+                    inven = inven.drop_duplicates(subset=None, keep="first")
                     inven.to_csv(OUTPUT + f"{tel}/profiles/{self.name}/inventory.csv", index=False)
 
                 elif isinstance(po, BaseProfile1D) and obs_id == "combined" and update_inv:
@@ -4560,7 +4560,7 @@ class BaseSource:
                     )
                     # Concatenates the series with the inventory dataframe
                     inven = pd.concat([inven, new_line.to_frame().T], ignore_index=True)
-                    inven.drop_duplicates(subset=None, keep="first", inplace=True)
+                    inven = inven.drop_duplicates(subset=None, keep="first")
                     inven.to_csv(OUTPUT + f"{tel}/profiles/{self.name}/inventory.csv", index=False)
 
     # @overload signatures map literal product type strings (e.g. 'events', 'image', 'spectrum') to their concrete
