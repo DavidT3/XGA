@@ -357,11 +357,11 @@ def _get_xspec_info() -> tuple[
         candidate_bases = []
         if "HEADAS" in os.environ:
             candidate_bases.append(os.environ["HEADAS"])
-	    candidate_bases.append(
-        	os.path.abspath(
-            	os.path.join(os.environ["HEADAS"], "..")
-        		)
-    		)
+            candidate_bases.append(
+                os.path.abspath(
+                    os.path.join(os.environ["HEADAS"], "..")
+                    )
+                )
 
         candidate_bases.append(os.path.abspath(os.path.join(os.path.dirname(which_xspec), "..")))
 
