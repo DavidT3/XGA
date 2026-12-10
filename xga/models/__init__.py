@@ -145,14 +145,15 @@ def convert_to_odr_compatible(
 ) -> FunctionType:
     """
     This is a bit of a weird one; its meant to convert model functions from the standard XGA setup
-    (i.e. pass x values, then parameters as individual variables), into the form expected by Scipy's ODR.
+    (i.e. pass x values, then parameters as individual variables), into the form expected by odrpack
+    (i.e. pass x values first, followed by a single 1D array of fit parameters).
     I'd recommend running a check to compare results from the original and converted functions where-ever
     this function is called - I don't completely trust it.
 
     :param FunctionType model_func: The original model function to be converted.
     :param str new_par_name: The name we want to use for the new list/array of fit parameters.
     :param str new_data_name: The new name we want to use for the x_data.
-    :return: A successfully converted model function (hopefully) which can be used with ODR.
+    :return: A successfully converted model function (hopefully) which can be used with odrpack.
     :rtype: FunctionType
     """
     # This is not at all perfect, but its a bodge that will do for now. If type hints are included in
@@ -169,9 +170,9 @@ def convert_to_odr_compatible(
     for conv in common_conversions:
         str_mod_sig = str_mod_sig.replace(conv, common_conversions[conv])
 
-    # For ODR I've decided that β is the name of the new fit parameter array, and x_values the name of the
-    #  x data. This will replace the current signature of the function.
-    new_mod_sig = f"({new_par_name}, {new_data_name})"
+    # For odrpack, x_values is the first argument (the independent variable array) and β is the second argument
+    #  (the 1D array of fit parameters). This replaces the original multi-parameter signature of the function.
+    new_mod_sig = f"({new_data_name}, {new_par_name})"
     # I find the current names of the parameters in the signature, excluding the x value name in the original function
     #  and reading that into a separate variable
     mod_sig_pars = list(mod_sig.parameters.keys())

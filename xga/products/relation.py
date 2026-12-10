@@ -16,7 +16,6 @@ from datetime import date
 from warnings import warn
 
 import numpy as np
-import scipy.odr as odr
 from astropy.cosmology import Cosmology
 from astropy.units import Quantity, Unit, UnitConversionError
 from cycler import cycler
@@ -26,6 +25,7 @@ from matplotlib import pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.colors import BASE_COLORS, CSS4_COLORS, TABLEAU_COLORS, Colormap, Normalize
 from matplotlib.ticker import FuncFormatter
+from odrpack import OdrResult
 
 from ..models import MODEL_PUBLICATION_NAMES, power_law
 
@@ -81,7 +81,7 @@ class ScalingRelation:
     :param Quantity x_lims: The range of x values in which this relation is valid, default is None. If this
         information is supplied, please pass it as a Quantity array, with the first element being the lower
         bound and the second element being the upper bound.
-    :param odr.Output odr_output: The orthogonal distance regression output object associated with this
+    :param OdrResult odr_output: The orthogonal distance regression output object associated with this
         relation's fit, if available and applicable.
     :param np.ndarray chains: The parameter chains associated with this relation's fit, if available and
         applicable. They should be of shape N_stepxN_par, where N_steps is the number of steps (after burn-in
@@ -132,7 +132,7 @@ class ScalingRelation:
         x_err: Quantity | None = None,
         y_err: Quantity | None = None,
         x_lims: Quantity | None = None,
-        odr_output: odr.Output | None = None,
+        odr_output: OdrResult | None = None,
         chains: np.ndarray | None = None,
         relation_name: str | None = None,
         relation_author: str = "XGA",
