@@ -359,7 +359,7 @@ jobs:
               eval \"\$(micromamba shell hook --shell bash)\"
               micromamba activate xga-test
               python -m pip install --no-cache-dir '.[wide_product_compatibility]'
-              python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets
+              python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets --test-group core-and-product-tests
               source tests/ci/fornax_env_setup.sh
               sed -i \"s/^num_cores = .*/num_cores = \$(nproc)/\" /workspace/tests/test_data/config/xga.cfg
               export XGA_CONFIG_DIR=/workspace/tests/test_data/config/
@@ -512,7 +512,7 @@ jobs:
               eval \"\$(micromamba shell hook --shell bash)\"
               micromamba activate xga-test
               python -m pip install --no-cache-dir '.[wide_product_compatibility]'
-              python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets
+              python tests/ci/manage_test_assets.py extract --repo-root /workspace --assets-dir /ci-assets --test-group ${{ matrix.test-group.name }}
               source tests/ci/fornax_env_setup.sh
               sed -i \"s/^num_cores = .*/num_cores = \$(nproc)/\" /workspace/tests/test_data/config/xga.cfg
               export XGA_CONFIG_DIR=/workspace/tests/test_data/config/

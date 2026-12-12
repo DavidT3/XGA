@@ -1,14 +1,28 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 12/3/26, 10:51 AM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/12/26, 2:00 PM. Copyright (c) The Contributors.
 """Utilities for packaging slimmed XGA test data archives and extracting them in CI."""
 
 import argparse
+import csv
+import shutil
 import tarfile
 from pathlib import Path
 
 # Standard filenames for the compressed test dataset archives uploaded to the GitHub Release
 DAXA_ARCHIVE_NAME = "xga-test-daxa-output.tar.gz"
 XGA_OUTPUT_ARCHIVE_NAME = "xga-test-xga-output.tar.gz"
+
+# Valid GitHub Actions test group names for per-group xga_output filtering
+VALID_TEST_GROUPS: tuple[str, ...] = (
+    "core-and-product-tests",
+    "sas-phot-lc",
+    "sas-spec",
+    "esass-phot-lc-misc",
+    "esass-spec",
+    "xspec-general-fit",
+    "xspec-profile-fit",
+    "sourcetools-physics",
+)
 
 
 def _collect_daxa_test_files(repo_root: Path) -> list[Path]:
@@ -93,14 +107,261 @@ def _collect_xga_output_files(repo_root: Path) -> list[Path]:
         if any(part.startswith("tempdir_") for part in path.parts):
             continue
 
-        # Skip machine-specific XMM-Newton calibration index files (ccf.mif and ccf.cif) so XGA generates
-        #  indices matching the CCF files present in the target environment's SAS_CCFPATH
-        if path.name in ("ccf.mif", "ccf.cif"):
+        # Skip machine-specific XMM-Newton calibration index files (ccf.mif and ccf.cif) and macOS .DS_Store files so
+        #  XGA generates indices matching the CCF files present in the target environment's SAS_CCFPATH
+        if path.name in ("ccf.mif", "ccf.cif", ".DS_Store"):
             continue
 
         selected.append(path.relative_to(repo_root))
 
     return sorted(selected)
+
+
+def _should_keep_inventory_row(
+    test_group: str,
+    tel: str,
+    dir_name: str,
+    row: dict[str, str],
+) -> bool:
+    """
+    Determine whether an ``inventory.csv`` row in ``tests/test_data/xga_output/<tel>/<dir_name>/`` should be
+    retained for the specified GitHub Actions ``test_group``.
+
+    :param str test_group: Name of the GitHub Actions test group (one of ``VALID_TEST_GROUPS``).
+    :param str tel: Telescope directory name (``"xmm"`` or ``"erass"``).
+    :param str dir_name: Subdirectory name under ``<tel>`` (an ObsID or ``"combined"``).
+    :param dict[str, str] row: Parsed ``csv.DictReader`` row from ``inventory.csv``.
+    :return: ``True`` if the product row and its files should be kept on disk for ``test_group``.
+    :rtype: bool
+    """
+    # The sourcetools-physics group runs higher-level physical measurements (radial_brightness, deprojection,
+    #  gas density, hydrostatic mass, temperature/entropy profiles) that depend on all pre-generated products
+    if test_group == "sourcetools-physics":
+        return True
+
+    rtype = row.get("type", "")
+    info_key = row.get("info_key", "")
+    src_name = row.get("src_name", "")
+    file_name = row.get("file_name", "")
+    obs_id_val = row.get("obs_id") or row.get("obs_ids", "")
+
+    # 1. Baseline 0.5-2.0 keV images, exposure maps, and combined eRASS event lists:
+    #    Every test group initializes GalaxyCluster or ClusterSample instances whose __init__ automatically calls
+    #    evselect_image, eexpmap, emosaic, or evtool_expmap if 0.5-2.0 keV photometry is missing on disk.
+    #    Keeping the baseline 0.5-2.0 keV images and exposure maps avoids redundant SAS/eSASS image generation during
+    #    source setup while omitting non-default energy bands (e.g. 2.0-10.0 keV, 0.5-5.0 keV), PSF grids, and
+    #    PSF-corrected images so that sas-phot-lc and esass-phot-lc-misc generate those from scratch.
+    if rtype in ("image", "expmap") and info_key == "bound_0.5-2.0" and "psfcorr" not in file_name:
+        # In esass-phot-lc-misc, TestESASSPiecewise.test_evtool_expmap_stacking_run calls evtool_expmap(src) on
+        #  1eRASS-J150407.6-024816 (ObsIDs 227093/227090/224093) to test combined eRASS event list, image, and
+        #  exposure map stacking, so we omit 1eRASS-J150407.6-024816 from erass/combined/ for that group while
+        #  keeping A3158 (ObsIDs 057144/052144/058141) for test_src_rate_maps_exist
+        if test_group == "esass-phot-lc-misc" and tel == "erass" and dir_name == "combined":
+            return "057144" in obs_id_val
+        return True
+
+    if rtype == "events" and tel == "erass" and dir_name == "combined":
+        if test_group == "esass-phot-lc-misc":
+            return src_name == "A3158"
+        return True
+
+    # 2. Light curves:
+    #    Only core-and-product-tests (tests/test_products/test_lightcurve.py) loads pre-generated LightCurve and
+    #    AggregateLightCurve products for 1eRASS-J150407.6-024816; sas-phot-lc and esass-phot-lc-misc must not see
+    #    pre-generated light curves so evselect_lightcurve and srctool_lightcurve execute fresh pipeline runs
+    if rtype == "lightcurve":
+        return test_group == "core-and-product-tests" and src_name == "1eRASS-J150407.6-024816"
+
+    # 3. Spectra and AnnularSpectra:
+    #    - core-and-product-tests (tests/test_products/test_spec.py) inspects pre-generated 500 kpc circular spectra
+    #      (ro0.04062762519124138) and the 4-annulus XMM AnnularSpectra set (ident43417875) for 1eRASS-J150407.6-024816.
+    #    - xspec-general-fit (tests/test_xspec/test_fit_general.py) uses pre-generated 500 kpc circular spectra for
+    #      A3158 (ro0.12227784385281919) so ClusterSample fits only need to generate 1eRASS-J150407.6-024816 spectra
+    #      via _pregen_spectra, exercising integrated spectrum generation + XSPEC fitting without timing out.
+    #    - xspec-profile-fit (tests/test_xspec/test_fit_profile.py) uses the pre-generated 3-annulus AnnularSpectra
+    #      sets for 1eRASS-J150407.6-024816 (XMM ident46714976 with cross-ARFs and eRASS ident26023640) so XSPEC
+    #      annular and cross-ARF profile fits run directly against existing spectra, while TestXSPECProfileSample
+    #      still exercises _pregen_spec_prof on the uncached 4-annulus R500 sample configuration.
+    #    - sas-spec and esass-spec receive NO pre-generated spectra so evselect_spectrum, specgroup_pha,
+    #      ResponseGenerator, and srctool_spectrum are tested from scratch.
+    if rtype == "spectrum":
+        if test_group == "core-and-product-tests":
+            return src_name == "1eRASS-J150407.6-024816" and (
+                "ro0.04062762519124138" in file_name or "ident43417875" in file_name
+            )
+        if test_group == "xspec-general-fit":
+            return src_name == "A3158" and "ro0.12227784385281919" in file_name
+        if test_group == "xspec-profile-fit":
+            return src_name == "1eRASS-J150407.6-024816" and (
+                "ident46714976" in file_name or "ident26023640" in file_name
+            )
+        return False
+
+    return False
+
+
+def _claimed_files_for_row(row: dict[str, str], dir_files: set[str]) -> set[str]:
+    """
+    Return the set of filenames inside a single ``<tel>/<obs_id_or_combined>/`` directory that belong to a
+    kept ``inventory.csv`` row (including companion background, response, cross-ARF, detector map, and log files).
+
+    :param dict[str, str] row: Kept ``inventory.csv`` row dictionary.
+    :param set[str] dir_files: Set of all filenames currently present in that directory.
+    :return: Subset of ``dir_files`` associated with ``row``.
+    :rtype: set[str]
+    """
+    fn = row["file_name"]
+    rtype = row["type"]
+    obs_id = row.get("obs_id") or row.get("obs_ids", "")
+    inst = row.get("inst") or row.get("insts", "")
+    src_name = row["src_name"]
+    stem = Path(fn).stem
+
+    # Always keep the primary product file and its SAS/eSASS stdout/stderr logs if present
+    claimed: set[str] = {fn, f"{stem}_stdout.log", f"{stem}_stderr.log"}
+
+    if rtype == "spectrum" and fn.endswith("_spec.fits"):
+        # Spectrum rows also own their background spectrum, source/background RMFs & ARFs, XMM universal RMF,
+        #  and XMM detector maps
+        prefix = fn[: -len("_spec.fits")]
+        claimed.update(
+            {
+                f"{prefix}_backspec.fits",
+                f"{prefix}.arf",
+                f"{prefix}.rmf",
+                f"{prefix}_back.arf",
+                f"{prefix}_back.rmf",
+                f"{obs_id}_{inst}_{src_name}_universal.rmf",
+                f"{obs_id}_{inst}_detmap.fits",
+                f"{obs_id}_{inst}_bin200_detmap.fits",
+            }
+        )
+        # Annular spectrum rows with an '_ident<id>_' tag also own any cross-ARF files and logs for that set_ident
+        if "_ident" in fn:
+            ident = "ident" + fn.split("_ident", 1)[1].split("_", 1)[0]
+            for f in dir_files:
+                if f"_{ident}_cross_" in f or f.startswith(f"{ident}_cross_arfs/"):
+                    claimed.add(f)
+
+    elif rtype == "lightcurve" and fn.endswith("_corrlcurve.fits"):
+        # LightCurve rows also own their unsubtracted source/background light curves and eSASS debug FITS files
+        lc_prefix = fn[: -len("_corrlcurve.fits")]
+        claimed.update(
+            {
+                f"{lc_prefix}_lcurve.fits",
+                f"{lc_prefix}_backlcurve.fits",
+                f"{lc_prefix}_debug.fits",
+                f"{lc_prefix}_back_debug.fits",
+            }
+        )
+
+    elif rtype == "image" and "psfcorr_img.fits" in fn:
+        # PSF-corrected images in XMM directories have intermediate 4-binned image chunks
+        for f in dir_files:
+            if f.startswith(f"{obs_id}_{inst}_4bin_"):
+                claimed.add(f)
+
+    return claimed & dir_files
+
+
+def _filter_xga_output_for_group(repo_root: Path, test_group: str) -> None:
+    """
+    Prune ``tests/test_data/xga_output/`` in place (both ``inventory.csv`` entries and files on disk) so that
+    only the pre-generated products appropriate for ``test_group`` remain visible to XGA.
+
+    :param Path repo_root: Path to the XGA repository root directory.
+    :param str test_group: Name of the GitHub Actions test group (one of ``VALID_TEST_GROUPS``).
+    """
+    if test_group not in VALID_TEST_GROUPS:
+        raise ValueError(f"Unknown test group '{test_group}'. Valid groups: {VALID_TEST_GROUPS}")
+
+    xga_out_root = repo_root / "tests" / "test_data" / "xga_output"
+    if not xga_out_root.is_dir():
+        return
+
+    removed_files = 0
+    removed_rows = 0
+
+    for tel in ("xmm", "erass"):
+        tel_dir = xga_out_root / tel
+        if not tel_dir.is_dir():
+            continue
+
+        # 1. Remove pre-generated XSPEC fit results and saved 1D/3D profiles for every group except
+        #    sourcetools-physics so that XSPEC and product tests never short-circuit on cached fit results
+        if test_group != "sourcetools-physics":
+            for sub_name in ("XSPEC", "profiles"):
+                sub_dir = tel_dir / sub_name
+                if sub_dir.is_dir():
+                    for f in sub_dir.rglob("*"):
+                        if f.is_file():
+                            removed_files += 1
+                    shutil.rmtree(sub_dir)
+
+        # 2. Filter each per-ObsID and 'combined' product directory and its inventory.csv
+        for child_dir in sorted(tel_dir.iterdir()):
+            if not child_dir.is_dir() or child_dir.name in ("XSPEC", "profiles"):
+                continue
+
+            inv_path = child_dir / "inventory.csv"
+            if not inv_path.is_file():
+                continue
+
+            with open(inv_path, newline="", encoding="utf-8") as inv_f:
+                reader = csv.DictReader(inv_f)
+                fieldnames = list(reader.fieldnames or [])
+                rows = list(reader)
+
+            kept_rows: list[dict[str, str]] = []
+            seen_keys: set[tuple[str, str, str, str, str]] = set()
+            for row in rows:
+                obs_key = row.get("obs_id") or row.get("obs_ids", "")
+                inst_key = row.get("inst") or row.get("insts", "")
+                # For annular spectra, include the annulus index from file_name in the deduplication key so
+                #  individual annuli (which share info_key) are all preserved while duplicate runs are dropped
+                ann_suffix = ""
+                fn = row.get("file_name", "")
+                if "_ident" in fn:
+                    ann_suffix = fn.split("_ident", 1)[1]
+                dedup_key = (
+                    row.get("type", ""),
+                    row.get("src_name", ""),
+                    row.get("info_key", "") + ann_suffix,
+                    obs_key,
+                    inst_key,
+                )
+                if dedup_key in seen_keys:
+                    removed_rows += 1
+                    continue
+                if _should_keep_inventory_row(test_group, tel, child_dir.name, row):
+                    seen_keys.add(dedup_key)
+                    kept_rows.append(row)
+                else:
+                    removed_rows += 1
+
+            # Rewrite inventory.csv with only the kept, deduplicated rows
+            with open(inv_path, "w", newline="", encoding="utf-8") as inv_f:
+                writer = csv.DictWriter(inv_f, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(kept_rows)
+
+            # Determine which files in child_dir belong to the kept rows (always keeping inventory.csv)
+            all_dir_files = {p.relative_to(child_dir).as_posix() for p in child_dir.rglob("*") if p.is_file()}
+            keep_files: set[str] = {"inventory.csv"}
+            for row in kept_rows:
+                keep_files |= _claimed_files_for_row(row, all_dir_files)
+
+            # Delete all unclaimed files in child_dir
+            for rel_fn in sorted(all_dir_files - keep_files):
+                target = child_dir / rel_fn
+                if target.is_file():
+                    target.unlink()
+                    removed_files += 1
+
+    print(
+        f"Filtered xga_output for test group '{test_group}': "
+        f"removed {removed_rows} inventory rows and {removed_files} files."
+    )
 
 
 def package_assets(
@@ -156,12 +417,16 @@ def _safe_extract_tar(tar_path: Path, dest_dir: Path) -> None:
 def extract_assets(
     repo_root: Path,
     assets_dir: Path,
+    test_group: str | None = None,
 ) -> None:
     """
-    Extract any available test dataset archives from ``assets_dir`` into ``repo_root``.
+    Extract any available test dataset archives from ``assets_dir`` into ``repo_root``, optionally pruning
+    ``tests/test_data/xga_output/`` for a specific GitHub Actions ``test_group``.
 
     :param Path repo_root: Path to the XGA repository root directory.
     :param Path assets_dir: Directory containing downloaded ``*.tar.gz`` release assets.
+    :param str | None test_group: Optional GitHub Actions test group name (from ``VALID_TEST_GROUPS``) used to filter
+        ``tests/test_data/xga_output/`` so only the pre-generated products appropriate for that group remain.
     """
     # Extract the DAXA observation data and pre-generated XGA output archives directly into the repository root
     #  because their internal paths already begin with 'tests/test_data/...'
@@ -183,6 +448,17 @@ def extract_assets(
             if ccf_index.is_file():
                 ccf_index.unlink()
                 print(f"Removed pre-generated calibration index {ccf_index} so SAS regenerates it in CI")
+
+    # Remove any macOS .DS_Store files that may have been packaged in an archive
+    xga_out_root = repo_root / "tests" / "test_data" / "xga_output"
+    if xga_out_root.is_dir():
+        for ds_store in xga_out_root.rglob(".DS_Store"):
+            if ds_store.is_file():
+                ds_store.unlink()
+
+    # If a specific CI test group was requested, prune tests/test_data/xga_output/ to the products for that group
+    if test_group is not None:
+        _filter_xga_output_for_group(repo_root, test_group)
 
 
 def main() -> None:
@@ -219,6 +495,13 @@ def main() -> None:
         required=True,
         help="Directory containing downloaded tar.gz release assets.",
     )
+    ext_parser.add_argument(
+        "--test-group",
+        type=str,
+        choices=VALID_TEST_GROUPS,
+        default=None,
+        help="Optional GitHub Actions test group name to filter tests/test_data/xga_output/ after extraction.",
+    )
 
     # Parse CLI arguments and dispatch to the requested subcommand with resolved absolute paths
     args = parser.parse_args()
@@ -231,6 +514,7 @@ def main() -> None:
         extract_assets(
             repo_root=args.repo_root.resolve(),
             assets_dir=args.assets_dir.resolve(),
+            test_group=args.test_group,
         )
 
 
