@@ -24,6 +24,76 @@ VALID_TEST_GROUPS: tuple[str, ...] = (
     "sourcetools-physics",
 )
 
+# AnnularSpectra set_ident values required as inputs by downstream test groups:
+#  - 43417875: 4-annulus XMM set inspected by tests/test_sources/test_retrieval_correctness.py (core-and-product-tests)
+#  - 46714976, 26023640: 3-annulus XMM (with cross-ARFs) and eRASS sets fitted in tests/test_xspec/test_fit_profile.py
+#  - 59797959, 85262974, 45745299, 42813653: annular sets whose XSPEC fit results are loaded by tests/test_sourcetools/
+_KEPT_ANNULAR_SPEC_IDENTS: tuple[str, ...] = (
+    "43417875",
+    "46714976",
+    "26023640",
+    "59797959",
+    "85262974",
+    "45745299",
+    "42813653",
+)
+
+# Global circular spectrum outer-radius tags required as inputs by downstream test groups:
+#  - ro0.04062762519124138: 500 kpc spectra for 1eRASS-J150407.6-024816
+#  - ro0.04875315022948965: R500 (600 kpc) spectra for 1eRASS-J150407.6-024816
+#  - ro0.12227784385281919: 500 kpc spectra for A3158
+_KEPT_GLOBAL_SPEC_RADII: tuple[str, ...] = (
+    "ro0.04062762519124138",
+    "ro0.04875315022948965",
+    "ro0.12227784385281919",
+)
+
+
+def _is_needed_by_any_test_group(
+    tel: str,
+    dir_name: str,
+    row: dict[str, str],
+) -> bool:
+    """
+    Determine whether an ``inventory.csv`` row in ``tests/test_data/xga_output/<tel>/<dir_name>/`` is required
+    as an input by at least one GitHub Actions test group (excluding products that exist solely as the final
+    endpoints of generation or fitting tests, such as non-``0.5-2.0 keV`` images/exposure maps, PSF grids,
+    PSF-corrected images, ungrouped/non-default spectra, and sample annular spectrum endpoints).
+
+    :param str tel: Telescope directory name (``"xmm"`` or ``"erass"``).
+    :param str dir_name: Subdirectory name under ``<tel>`` (an ObsID or ``"combined"``).
+    :param dict[str, str] row: Parsed ``csv.DictReader`` row from ``inventory.csv``.
+    :return: ``True`` if the product is consumed as an input by at least one CI test group.
+    :rtype: bool
+    """
+    rtype = row.get("type", "")
+    info_key = row.get("info_key", "")
+    src_name = row.get("src_name", "")
+    file_name = row.get("file_name", "")
+
+    # Only baseline 0.5-2.0 keV images and exposure maps (not non-default bands or PSF-corrected images) are
+    #  consumed as inputs across test groups
+    if rtype in ("image", "expmap"):
+        return info_key == "bound_0.5-2.0" and "psfcorr" not in file_name
+
+    # Combined eRASS event lists are required when initializing sources with eRASS data
+    if rtype == "events":
+        return tel == "erass" and dir_name == "combined"
+
+    # LightCurve products for 1eRASS-J150407.6-024816 are inspected by core-and-product-tests
+    if rtype == "lightcurve":
+        return src_name == "1eRASS-J150407.6-024816"
+
+    # Keep only standard grouped (min_counts=5, one_rmf=True) global and annular spectra used by downstream tests
+    if rtype == "spectrum":
+        if "grpFalse" in file_name or "mincnt50" in file_name or "onermfFalse" in file_name:
+            return False
+        if "_ident" in file_name:
+            return any(f"ident{ident}" in file_name for ident in _KEPT_ANNULAR_SPEC_IDENTS)
+        return any(rad_tag in file_name for rad_tag in _KEPT_GLOBAL_SPEC_RADII)
+
+    return False
+
 
 def _collect_daxa_test_files(repo_root: Path) -> list[Path]:
     """
@@ -86,8 +156,11 @@ def _collect_daxa_test_files(repo_root: Path) -> list[Path]:
 
 def _collect_xga_output_files(repo_root: Path) -> list[Path]:
     """
-    Collect all pre-generated files under ``tests/test_data/xga_output/``, excluding transient ``tempdir_*``
-    working directories.
+    Collect pre-generated files under ``tests/test_data/xga_output/`` that are required as inputs by at least
+    one GitHub Actions test group, excluding transient ``tempdir_*`` working directories, machine-specific
+    calibration indices, and test-endpoint products (non-``0.5-2.0 keV`` images/exposure maps, PSF grids,
+    PSF-corrected images, ungrouped/non-default spectra, ``profiles/`` pickles, and ``test_figures/`` / ``test_data/``
+    outputs).
 
     :param Path repo_root: Path to the XGA repository root directory.
     :return: Sorted list of file paths relative to ``repo_root``.
@@ -97,22 +170,48 @@ def _collect_xga_output_files(repo_root: Path) -> list[Path]:
     if not xga_out_root.is_dir():
         return []
 
-    selected: list[Path] = []
-    for path in xga_out_root.rglob("*"):
-        # Only archive actual files; directory entries are created automatically during extraction
-        if not path.is_file():
+    selected: set[Path] = set()
+    for tel in ("xmm", "erass"):
+        tel_dir = xga_out_root / tel
+        if not tel_dir.is_dir():
             continue
 
-        # Skip any leftover temporary SAS/eSASS/XSPEC working directories created during local test runs
-        if any(part.startswith("tempdir_") for part in path.parts):
-            continue
+        # Include all pre-generated XSPEC fit outputs and inventories (consumed by sourcetools-physics)
+        xspec_dir = tel_dir / "XSPEC"
+        if xspec_dir.is_dir():
+            for path in xspec_dir.rglob("*"):
+                if path.is_file() and path.name != ".DS_Store":
+                    selected.add(path.relative_to(repo_root))
 
-        # Skip machine-specific XMM-Newton calibration index files (ccf.mif and ccf.cif) and macOS .DS_Store files so
-        #  XGA generates indices matching the CCF files present in the target environment's SAS_CCFPATH
-        if path.name in ("ccf.mif", "ccf.cif", ".DS_Store"):
-            continue
+        # For each per-ObsID and 'combined' directory, inspect inventory.csv and collect only the files belonging
+        #  to rows needed as inputs by at least one CI test group
+        for child_dir in sorted(tel_dir.iterdir()):
+            if (
+                not child_dir.is_dir()
+                or child_dir.name in ("XSPEC", "profiles")
+                or child_dir.name.startswith("tempdir_")
+            ):
+                continue
 
-        selected.append(path.relative_to(repo_root))
+            inv_path = child_dir / "inventory.csv"
+            if not inv_path.is_file():
+                continue
+
+            all_dir_files = {
+                p.relative_to(child_dir).as_posix()
+                for p in child_dir.rglob("*")
+                if p.is_file() and p.name not in ("ccf.mif", "ccf.cif", ".DS_Store")
+            }
+            keep_rel_files: set[str] = {"inventory.csv"}
+            with open(inv_path, newline="", encoding="utf-8") as inv_f:
+                for row in csv.DictReader(inv_f):
+                    if _is_needed_by_any_test_group(tel, child_dir.name, row):
+                        keep_rel_files |= _claimed_files_for_row(row, all_dir_files)
+
+            for rel_fn in keep_rel_files:
+                target = child_dir / rel_fn
+                if target.is_file():
+                    selected.add(target.relative_to(repo_root))
 
     return sorted(selected)
 
@@ -134,8 +233,13 @@ def _should_keep_inventory_row(
     :return: ``True`` if the product row and its files should be kept on disk for ``test_group``.
     :rtype: bool
     """
+    # Exclude any inventory row whose files are purely test endpoints and are omitted when packaging
+    #  xga-test-xga-output.tar.gz
+    if not _is_needed_by_any_test_group(tel, dir_name, row):
+        return False
+
     # The sourcetools-physics group runs higher-level physical measurements (radial_brightness, deprojection,
-    #  gas density, hydrostatic mass, temperature/entropy profiles) that depend on all pre-generated products
+    #  gas density, hydrostatic mass, temperature/entropy profiles) that depend on all packaged input products
     if test_group == "sourcetools-physics":
         return True
 
