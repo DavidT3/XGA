@@ -64,10 +64,11 @@ genbadge coverage -i coverage.xml --output-file tests/coverage_badge.svg
 
 ## Packaging and uploading test data for GitHub Actions
 
-The GitHub Actions test workflow (`run_tests.yml`) mounts XMM-Newton CCF (`xmm/data/CCF`) and eROSITA DR1 CalDB (`caldb/data/SRG/caldb4DR1`) calibration files directly from the public `s3://nasa-heasarc` (`us-east-1`) bucket, and downloads compressed XGA test dataset archives from a non-version GitHub Release (by default `test-data-v1`). The `tests/ci/manage_test_assets.py` script packages a slimmed subset of `tests/test_data/` into two `.tar.gz` archives:
+The GitHub Actions test workflow (`run_tests.yml`) mounts XMM-Newton CCF (`xmm/data/CCF`) and eROSITA DR1 CalDB (`caldb/data/SRG/caldb4DR1`) calibration files directly from the public `s3://nasa-heasarc` (`us-east-1`) bucket, and downloads compressed XGA test dataset archives from a non-version GitHub Release (by default `test-data-v1`). The `tests/ci/manage_test_assets.py` script packages a slimmed subset of `tests/test_data/` and XSPEC model tables into three `.tar.gz` archives:
 
 * `xga-test-daxa-output.tar.gz`: Minimal processed DAXA observation files (`*finalevents.fits`, `*cleanevents.fits`, attitude/aspect/badpix/mask files, `ccf.cif`, `*SUM.SAS`, Chandra images/exposure maps) and census/blacklist CSVs required by `tests/test_data/config/xga.cfg`.
 * `xga-test-xga-output.tar.gz`: Pre-generated XGA products and XSPEC fit outputs under `tests/test_data/xga_output/` required as inputs by at least one CI test group (excluding `tempdir_*` directories, machine-specific calibration indices, and test-endpoint products such as non-`0.5-2.0 keV` images/exposure maps, PSF grids, PSF-corrected images, ungrouped/non-default spectra, `profiles/` pickles, and `test_figures/` / `test_data/` outputs).
+* `xga-test-xspec-apec-3.1.3.tar.gz`: XSPEC APEC v3.1.3 continuum (`apec_v3.1.3_coco.fits`) and emission-line (`apec_v3.1.3_line.fits`) modelData tables required by HEASoft 6.36 inside the Fornax container so CI jobs never have to download them from HEASARC.
 
 ### 1. Package the archives locally
 

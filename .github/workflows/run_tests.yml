@@ -266,35 +266,30 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      # Cache the downloaded GitHub Release tar.gz archives and XSPEC APEC v3.1.3 modelData tables keyed by
-      #  TEST_DATA_TAG so subsequent runs do not re-download them from GitHub Releases or HEASARC
-      - name: Cache test data release assets and XSPEC modelData tables
+      # Cache the downloaded GitHub Release tar.gz archives (daxa_output, xga_output, and XSPEC APEC v3.1.3
+      #  modelData tables) keyed by TEST_DATA_TAG so subsequent runs do not re-download them from GitHub Releases
+      - name: Cache test data release assets
         uses: actions/cache@v6
         with:
           path: /tmp/xga-release-assets
-          key: xga-release-assets-${{ env.TEST_DATA_TAG }}-apec313
+          key: xga-release-assets-${{ env.TEST_DATA_TAG }}-v2
 
-      # On a cache miss, download the xga-test-*.tar.gz archives from the TEST_DATA_TAG GitHub Release and the
-      #  APEC v3.1.3 continuum and line FITS tables from HEASARC
-      - name: Download test data release assets and XSPEC modelData tables if not cached
+      # On a cache miss, download the xga-test-*.tar.gz archives (including xga-test-xspec-apec-3.1.3.tar.gz)
+      #  from the TEST_DATA_TAG GitHub Release
+      - name: Download test data release assets if not cached
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p /tmp/xga-release-assets
-          if [ ! -f /tmp/xga-release-assets/xga-test-daxa-output.tar.gz ]; then
+          if [ ! -f /tmp/xga-release-assets/xga-test-daxa-output.tar.gz ] || \
+             [ ! -f /tmp/xga-release-assets/xga-test-xga-output.tar.gz ] || \
+             [ ! -f /tmp/xga-release-assets/xga-test-xspec-apec-3.1.3.tar.gz ]; then
             gh release download "${TEST_DATA_TAG}" \
               --repo "${GITHUB_REPOSITORY}" \
               --dir /tmp/xga-release-assets \
               --pattern "xga-test-*.tar.gz" \
               --clobber
           fi
-          for apec_file in apec_v3.1.3_coco.fits apec_v3.1.3_line.fits; do
-            if [ ! -f "/tmp/xga-release-assets/${apec_file}" ]; then
-              curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
-                "https://heasarc.gsfc.nasa.gov/FTP/software/xspec/spectral/modelData/${apec_file}" \
-                -o "/tmp/xga-release-assets/${apec_file}"
-            fi
-          done
           ls -lh /tmp/xga-release-assets
 
       # Cache the ~1.3 GB eROSITA DR1 CalDB tree on the runner's local SSD (/tmp/erosita_caldb4DR1) because
@@ -416,32 +411,28 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      # Cache the downloaded GitHub Release tar.gz archives and XSPEC APEC v3.1.3 modelData tables
-      - name: Cache test data release assets and XSPEC modelData tables
+      # Cache the downloaded GitHub Release tar.gz archives (daxa_output, xga_output, and XSPEC APEC v3.1.3
+      #  modelData tables)
+      - name: Cache test data release assets
         uses: actions/cache@v6
         with:
           path: /tmp/xga-release-assets
-          key: xga-release-assets-${{ env.TEST_DATA_TAG }}-apec313
+          key: xga-release-assets-${{ env.TEST_DATA_TAG }}-v2
 
-      - name: Download test data release assets and XSPEC modelData tables if not cached
+      - name: Download test data release assets if not cached
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p /tmp/xga-release-assets
-          if [ ! -f /tmp/xga-release-assets/xga-test-daxa-output.tar.gz ]; then
+          if [ ! -f /tmp/xga-release-assets/xga-test-daxa-output.tar.gz ] || \
+             [ ! -f /tmp/xga-release-assets/xga-test-xga-output.tar.gz ] || \
+             [ ! -f /tmp/xga-release-assets/xga-test-xspec-apec-3.1.3.tar.gz ]; then
             gh release download "${TEST_DATA_TAG}" \
               --repo "${GITHUB_REPOSITORY}" \
               --dir /tmp/xga-release-assets \
               --pattern "xga-test-*.tar.gz" \
               --clobber
           fi
-          for apec_file in apec_v3.1.3_coco.fits apec_v3.1.3_line.fits; do
-            if [ ! -f "/tmp/xga-release-assets/${apec_file}" ]; then
-              curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
-                "https://heasarc.gsfc.nasa.gov/FTP/software/xspec/spectral/modelData/${apec_file}" \
-                -o "/tmp/xga-release-assets/${apec_file}"
-            fi
-          done
           ls -lh /tmp/xga-release-assets
 
       # For backend test groups that execute eSASS tasks (esass-phot-lc-misc, esass-spec, xspec-*-fit, and
