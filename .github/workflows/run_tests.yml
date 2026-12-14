@@ -329,9 +329,14 @@ jobs:
           fi
           ls -la /tmp/erosita_caldb4DR1
 
-      # Pull the NASA Fornax high-energy astrophysics container image from GHCR
+      # Authenticate to GHCR with GITHUB_TOKEN so parallel test jobs do not share anonymous per-IP connection
+      #  limits, then pull the NASA Fornax high-energy astrophysics container image
       - name: Pull NASA Fornax HEA container image
-        run: docker pull "${FORNAX_IMAGE}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker pull "${FORNAX_IMAGE}"
 
       # Mount the checked-out repository at /workspace, the release tarballs and cached APEC tables at /ci-assets,
       #  the S3-mounted XMM CCF directory, and the locally cached eROSITA CalDB directory inside fornax-hea, create
@@ -477,8 +482,14 @@ jobs:
             ls -la /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 | head -n 5
           fi
 
+      # Authenticate to GHCR with GITHUB_TOKEN so parallel test jobs do not share anonymous per-IP connection
+      #  limits, then pull the NASA Fornax high-energy astrophysics container image
       - name: Pull NASA Fornax HEA container image
-        run: docker pull "${FORNAX_IMAGE}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker pull "${FORNAX_IMAGE}"
 
       # Run the test group inside fornax-hea; fornax_env_setup.sh copies the cached APEC v3.1.3
       #  modelData tables from /ci-assets into /shared-storage/support-data/heasoft-6.36/spectral/modelData
