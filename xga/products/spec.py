@@ -2637,12 +2637,17 @@ class AnnularSpectra(BaseAggregateProduct):
         self._storage_key = spec_storage_name
 
         # Now for a very important step, all the constituent spectra need to know that their new background
-        #  spectrum is the one from the outermost annulus. When update_headers is True (newly generated annular
-        #  spectra), the Spectrum.background property setter writes the updated BACKFILE path directly to the FITS
-        #  headers on disk; when update_headers is False (XGA source/sample declaration when loading existing annular
-        #  spectra from inventory.csv, or constructing synthetic test spectra), we update _back_spec in memory, clear
-        #  any cached background headers, and defer FITS header disk I/O to check_spec_headers() prior to XSPEC fitting
+        #  spectrum (and any associated background RMF/ARF paths) is the one from the outermost annulus. When
+        #  update_headers is True (newly generated annular spectra), the Spectrum.background property setter writes
+        #  the updated BACKFILE path directly to the FITS headers on disk; when update_headers is False (XGA
+        #  source/sample declaration when loading existing annular spectra from inventory.csv, or constructing
+        #  synthetic test spectra), we update _back_spec in memory, clear any cached background headers, and defer
+        #  FITS header disk I/O to check_spec_headers() prior to XSPEC fitting. In both modes we assign _back_rmf
+        #  and _back_arf directly because those paths may be None (e.g. eROSITA spectra) and do not appear in the
+        #  primary spectrum's FITS headers
         for s in self.all_spectra:
+            s._back_rmf = self.background_rmf(s.obs_id, s.instrument)
+            s._back_arf = self.background_arf(s.obs_id, s.instrument)
             if update_headers:
                 s.background = self.background(s.obs_id, s.instrument)
             else:
