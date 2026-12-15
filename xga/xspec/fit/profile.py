@@ -139,6 +139,8 @@ def single_temp_apec_profile(
             False,
             first_fit_start_pars,
             detmap_bin,
+            stacked_spectra,
+            telescope,
         )
         # We can recreate the fit_conf key that will have been assigned to the preceding non-cross-arf fit here, which
         #  will make it rather easier to retrieve the fit results we need to use as starting values later on
@@ -265,6 +267,10 @@ def single_temp_apec_profile(
 
             # ----------------------- NON-CROSS-ARF SETUP -----------------------
             if not use_cross_arf:
+                # Track whether every annulus in this AnnularSpectra already has fit results loaded for this model
+                #  and fit configuration
+                existing_ann_fits = True
+
                 # We step through the annuli and make fitting scripts for them all independently
                 for ann_id in range(ann_spec.num_annuli):
                     # We fetch the spectrum objects for this particular annulus
@@ -325,6 +331,8 @@ def single_temp_apec_profile(
                     try:
                         ann_spec.get_results(ann_id, model, "kT", fit_conf)
                     except (ModelNotAssociatedError, FitConfNotAssociatedError):
+                        existing_ann_fits = False
+
                         # Lazily verify that each annulus spectrum's FITS header contains valid relative paths to
                         #  its RMF, ARF, and background spectrum before queuing the XSPEC script
                         for spec in spec_objs:
@@ -365,6 +373,21 @@ def single_temp_apec_profile(
                         src_inds.append(src_ind)
                         fit_confs.append(fit_conf)
                         inv_ents.append(inv_ent)
+
+                # If all annuli in this AnnularSpectra already have fit results loaded (e.g. from XSPEC inventory.csv
+                #  during source initialization when load_profiles=False), @xspec_call will skip post-fit result
+                #  ingestion; ensure the corresponding 1D temperature, normalisation, and metallicity profiles are
+                #  generated and attached to the source object
+                if existing_ann_fits:
+                    temp_prof = ann_spec.generate_profile(model, "kT", "keV", fit_conf=fit_conf)
+                    source.update_products(temp_prof)
+
+                    norm_prof = ann_spec.generate_profile(model, "norm", "cm^-5", fit_conf=fit_conf)
+                    source.update_products(norm_prof)
+
+                    if "Abundanc" in ann_spec.get_results(0, model, fit_conf=fit_conf):
+                        met_prof = ann_spec.generate_profile(model, "Abundanc", "", fit_conf=fit_conf)
+                        source.update_products(met_prof)
 
             # ----------------------- CROSS-ARF SETUP -----------------------
             elif use_cross_arf:
@@ -550,6 +573,19 @@ def single_temp_apec_profile(
                     src_inds.append(src_ind)
                     fit_confs.append(fit_conf)
                     inv_ents.append(inv_ent)
+                else:
+                    # If the cross-ARF fit results are already loaded onto ann_spec (e.g. from XSPEC inventory.csv
+                    #  when load_profiles=False), ensure the 1D temperature, normalisation, and metallicity profiles
+                    #  are generated and attached to the source object
+                    temp_prof = ann_spec.generate_profile(model, "kT", "keV", fit_conf=fit_conf)
+                    source.update_products(temp_prof)
+
+                    norm_prof = ann_spec.generate_profile(model, "norm", "cm^-5", fit_conf=fit_conf)
+                    source.update_products(norm_prof)
+
+                    if "Abundanc" in ann_spec.get_results(0, model, fit_conf=fit_conf):
+                        met_prof = ann_spec.generate_profile(model, "Abundanc", "", fit_conf=fit_conf)
+                        source.update_products(met_prof)
 
     run_type = "fit"
     return (  # type: ignore[return-value]
