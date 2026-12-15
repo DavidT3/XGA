@@ -537,6 +537,11 @@ def min_snr_proj_temp_prof(
     abund_table: str = "angr",
     temp_lo_en: Quantity = Quantity(0.3, "keV"),
     temp_hi_en: Quantity = Quantity(7.9, "keV"),
+    use_cross_arf: bool = False,
+    first_fit_start_pars: bool = True,
+    detmap_bin: int = 200,
+    max_sep: Quantity | int | list[Quantity | int | None] | np.ndarray | None = Quantity(60, "arcsec"),
+    cross_arf_pairs: list | np.ndarray | None = None,
     num_cores: int = NUM_CORES,
     telescope: str | list[str] | None = None,
     stacked_spectra: bool = False,
@@ -588,6 +593,22 @@ def min_snr_proj_temp_prof(
     :param str abund_table: The abundance table to use during the XSPEC fits.
     :param Quantity temp_lo_en: The lower energy limit for the XSPEC fits to annular spectra.
     :param Quantity temp_hi_en: The upper energy limit for the XSPEC fits to annular spectra.
+    :param bool use_cross_arf: Should the annular spectrum fit be run using cross-arfs to attempt to account for
+        cross-contamination of different annuli.
+    :param bool first_fit_start_pars: Should a 'standard' fit (without cross-arfs) be run first in order to get
+        first fit starting values for the model parameters. Default is True - if any of the starting annular fits fail
+        then the default starting values will be used for those annuli.
+    :param int detmap_bin: The spatial binning applied to event lists to create the detector maps used in the
+        calculations of cross-arf effective areas. The default is 200, smaller values will increase the resolution
+        but will cause dramatically slower calculations.
+    :param Quantity/int/List[Union[Quantity, int, None]]/np.ndarray max_sep: The maximum separation between annuli
+        for which a cross-ARF will be generated. Can be passed as an astropy Quantity (angular or physical distance
+        between annulus midpoints), an integer (difference in annulus indices, e.g. 1 for adjacent annuli only), or
+        None (all off-diagonal pairs). For samples, a list/array with one entry per source may be passed. Default is
+        Quantity(60, 'arcsec').
+    :param list/np.ndarray cross_arf_pairs: Explicit pairs of annulus indices for which cross-ARFs should be
+        generated. For a single source, an (N, 2) array/list of [source_ann_id, cross_ann_id] pairs (or a list of
+        such arrays/lists, one per source for a sample). Overrides max_sep if supplied. Default is None.
     :param int num_cores: The number of cores to use (if running locally), default is set to 90% of available.
     :param str/List[str] telescope: Telescope(s) to produce projected temperature profiles from. Default
         is None, in which case projected temperature profiles will be produced from all telescopes associated
@@ -733,6 +754,11 @@ def min_snr_proj_temp_prof(
         lo_en=temp_lo_en,
         hi_en=temp_hi_en,
         freeze_met=freeze_met,
+        use_cross_arf=use_cross_arf,
+        first_fit_start_pars=first_fit_start_pars,
+        detmap_bin=detmap_bin,
+        max_sep=max_sep,
+        cross_arf_pairs=cross_arf_pairs,
         stacked_spectra=stacked_spectra,
         telescope=telescope,
     )
@@ -762,6 +788,11 @@ def min_cnt_proj_temp_prof(
     abund_table: str = "angr",
     temp_lo_en: Quantity = Quantity(0.3, "keV"),
     temp_hi_en: Quantity = Quantity(7.9, "keV"),
+    use_cross_arf: bool = False,
+    first_fit_start_pars: bool = True,
+    detmap_bin: int = 200,
+    max_sep: Quantity | int | list[Quantity | int | None] | np.ndarray | None = Quantity(60, "arcsec"),
+    cross_arf_pairs: list | np.ndarray | None = None,
     num_cores: int = NUM_CORES,
     telescope: str | list[str] | None = None,
     stacked_spectra: bool = False,
@@ -807,6 +838,22 @@ def min_cnt_proj_temp_prof(
     :param str abund_table: The abundance table to use during the XSPEC fits.
     :param Quantity temp_lo_en: The lower energy limit for the XSPEC fits to annular spectra.
     :param Quantity temp_hi_en: The upper energy limit for the XSPEC fits to annular spectra.
+    :param bool use_cross_arf: Should the annular spectrum fit be run using cross-arfs to attempt to account for
+        cross-contamination of different annuli.
+    :param bool first_fit_start_pars: Should a 'standard' fit (without cross-arfs) be run first in order to get
+        first fit starting values for the model parameters. Default is True - if any of the starting annular fits fail
+        then the default starting values will be used for those annuli.
+    :param int detmap_bin: The spatial binning applied to event lists to create the detector maps used in the
+        calculations of cross-arf effective areas. The default is 200, smaller values will increase the resolution
+        but will cause dramatically slower calculations.
+    :param Quantity/int/List[Union[Quantity, int, None]]/np.ndarray max_sep: The maximum separation between annuli
+        for which a cross-ARF will be generated. Can be passed as an astropy Quantity (angular or physical distance
+        between annulus midpoints), an integer (difference in annulus indices, e.g. 1 for adjacent annuli only), or
+        None (all off-diagonal pairs). For samples, a list/array with one entry per source may be passed. Default is
+        Quantity(60, 'arcsec').
+    :param list/np.ndarray cross_arf_pairs: Explicit pairs of annulus indices for which cross-ARFs should be
+        generated. For a single source, an (N, 2) array/list of [source_ann_id, cross_ann_id] pairs (or a list of
+        such arrays/lists, one per source for a sample). Overrides max_sep if supplied. Default is None.
     :param int num_cores: The number of cores to use (if running locally), default is set to 90% of available.
     :param str/List[str] telescope: Telescope(s) to produce projected temperature profiles from. Default
         is None, in which case projected temperature profiles will be produced from all telescopes associated
@@ -947,6 +994,11 @@ def min_cnt_proj_temp_prof(
         lo_en=temp_lo_en,
         hi_en=temp_hi_en,
         freeze_met=freeze_met,
+        use_cross_arf=use_cross_arf,
+        first_fit_start_pars=first_fit_start_pars,
+        detmap_bin=detmap_bin,
+        max_sep=max_sep,
+        cross_arf_pairs=cross_arf_pairs,
         stacked_spectra=stacked_spectra,
         telescope=telescope,
     )
@@ -981,6 +1033,11 @@ def onion_deproj_temp_prof(
     abund_table: str = "angr",
     temp_lo_en: Quantity = Quantity(0.3, "keV"),
     temp_hi_en: Quantity = Quantity(7.9, "keV"),
+    use_cross_arf: bool = False,
+    first_fit_start_pars: bool = True,
+    detmap_bin: int = 200,
+    max_sep: Quantity | int | list[Quantity | int | None] | np.ndarray | None = Quantity(60, "arcsec"),
+    cross_arf_pairs: list | np.ndarray | None = None,
     num_data_real: int = 3000,
     conf_level: int | float = 68.2,
     num_cores: int = NUM_CORES,
@@ -1046,6 +1103,22 @@ def onion_deproj_temp_prof(
         calculation, and the XSPEC fit.
     :param Quantity temp_lo_en: The lower energy limit for the XSPEC fits to annular spectra.
     :param Quantity temp_hi_en: The upper energy limit for the XSPEC fits to annular spectra.
+    :param bool use_cross_arf: Should the annular spectrum fit be run using cross-arfs to attempt to account for
+        cross-contamination of different annuli.
+    :param bool first_fit_start_pars: Should a 'standard' fit (without cross-arfs) be run first in order to get
+        first fit starting values for the model parameters. Default is True - if any of the starting annular fits fail
+        then the default starting values will be used for those annuli.
+    :param int detmap_bin: The spatial binning applied to event lists to create the detector maps used in the
+        calculations of cross-arf effective areas. The default is 200, smaller values will increase the resolution
+        but will cause dramatically slower calculations.
+    :param Quantity/int/List[Union[Quantity, int, None]]/np.ndarray max_sep: The maximum separation between annuli
+        for which a cross-ARF will be generated. Can be passed as an astropy Quantity (angular or physical distance
+        between annulus midpoints), an integer (difference in annulus indices, e.g. 1 for adjacent annuli only), or
+        None (all off-diagonal pairs). For samples, a list/array with one entry per source may be passed. Default is
+        Quantity(60, 'arcsec').
+    :param list/np.ndarray cross_arf_pairs: Explicit pairs of annulus indices for which cross-ARFs should be
+        generated. For a single source, an (N, 2) array/list of [source_ann_id, cross_ann_id] pairs (or a list of
+        such arrays/lists, one per source for a sample). Overrides max_sep if supplied. Default is None.
     :param int num_data_real: The number of random realisations to generate when propagating profile
         uncertainties, the default is 3000.
     :param int conf_level: What sigma uncertainties should the newly created profiles have, the default is 1σ.
@@ -1093,7 +1166,12 @@ def onion_deproj_temp_prof(
             abund_table,
             temp_lo_en,
             temp_hi_en,
-            num_cores,
+            use_cross_arf=use_cross_arf,
+            first_fit_start_pars=first_fit_start_pars,
+            detmap_bin=detmap_bin,
+            max_sep=max_sep,
+            cross_arf_pairs=cross_arf_pairs,
+            num_cores=num_cores,
             stacked_spectra=stacked_spectra,
             telescope=telescope,
         )
@@ -1123,7 +1201,12 @@ def onion_deproj_temp_prof(
             abund_table,
             temp_lo_en,
             temp_hi_en,
-            num_cores,
+            use_cross_arf=use_cross_arf,
+            first_fit_start_pars=first_fit_start_pars,
+            detmap_bin=detmap_bin,
+            max_sep=max_sep,
+            cross_arf_pairs=cross_arf_pairs,
+            num_cores=num_cores,
             stacked_spectra=stacked_spectra,
             telescope=telescope,
         )
@@ -1140,6 +1223,15 @@ def onion_deproj_temp_prof(
     #  another (single source -> list of sources)
     src_list = [sources] if isinstance(sources, BaseSource) else sources
 
+    spec_fit_conf = {
+        "lo_en": temp_lo_en,
+        "hi_en": temp_hi_en,
+        "freeze_met": freeze_met,
+        "abund_table": abund_table,
+        "use_cross_arf": use_cross_arf,
+        "first_fit_start_pars": first_fit_start_pars,
+        "detmap_bin": detmap_bin,
+    }
     all_3d_temp_profs: dict[str, list[GasTemperature3D | None]] = {key: [None] * len(src_list) for key in telescope}
     # Don't need to check abundance table input because that happens in min_snr_proj_temp_prof
     for src_ind, src in enumerate(src_list):
@@ -1150,12 +1242,28 @@ def onion_deproj_temp_prof(
                 # The projected temperature profile we're going to use
                 proj_temp = cast(
                     ProjectedGasTemperature1D,
-                    src.get_proj_temp_profiles(cur_rads, group_spec, min_counts, min_sn, over_sample, telescope=tel),
+                    src.get_proj_temp_profiles(
+                        cur_rads,
+                        group_spec,
+                        min_counts,
+                        min_sn,
+                        over_sample,
+                        spec_fit_conf=spec_fit_conf,
+                        telescope=tel,
+                    ),
                 )
                 # The normalisation profile(s) from the fit that produced the projected temperature profile.
                 apec_norm_prof = cast(
                     APECNormalisation1D,
-                    src.get_apec_norm_profiles(cur_rads, group_spec, min_counts, min_sn, over_sample, telescope=tel),
+                    src.get_apec_norm_profiles(
+                        cur_rads,
+                        group_spec,
+                        min_counts,
+                        min_sn,
+                        over_sample,
+                        spec_fit_conf=spec_fit_conf,
+                        telescope=tel,
+                    ),
                 )
 
             except NoProductAvailableError:

@@ -7,10 +7,16 @@ from random import randint
 from typing import Any
 
 import astropy.units as u
+import numpy as np
 from astropy.units import Quantity
 
 from ... import NUM_CORES
-from ...exceptions import FitConfNotAssociatedError, ModelNotAssociatedError, XGADeveloperError
+from ...exceptions import (
+    FitConfNotAssociatedError,
+    ModelNotAssociatedError,
+    NotAssociatedError,
+    XGADeveloperError,
+)
 from ...products import Spectrum
 from ...samples.base import BaseSample
 from ...sources import BaseSource
@@ -45,6 +51,8 @@ def single_temp_apec_profile(
     use_cross_arf: bool = False,
     first_fit_start_pars: bool = True,
     detmap_bin: int = 200,
+    max_sep: Quantity | int | list[Quantity | int | None] | np.ndarray | None = Quantity(60, "arcsec"),
+    cross_arf_pairs: list | np.ndarray | None = None,
     stacked_spectra: bool = False,
     telescope: str | list[str] | None = None,
 ) -> BaseSource | BaseSample | list[BaseSource]:
@@ -101,6 +109,14 @@ def single_temp_apec_profile(
     :param int detmap_bin: The spatial binning applied to event lists to create the detector maps used in the
         calculations of cross-arf effective areas. The default is 200, smaller values will increase the resolution
         but will cause dramatically slower calculations.
+    :param Quantity/int/List[Union[Quantity, int, None]]/np.ndarray max_sep: The maximum separation between annuli
+        for which a cross-ARF will be generated. Can be passed as an astropy Quantity (angular or physical distance
+        between annulus midpoints), an integer (difference in annulus indices, e.g. 1 for adjacent annuli only), or
+        None (all off-diagonal pairs). For samples, a list/array with one entry per source may be passed. Default is
+        Quantity(60, 'arcsec').
+    :param list/np.ndarray cross_arf_pairs: Explicit pairs of annulus indices for which cross-ARFs should be
+        generated. For a single source, an (N, 2) array/list of [source_ann_id, cross_ann_id] pairs (or a list of
+        such arrays/lists, one per source for a sample). Overrides max_sep if supplied. Default is None.
     :param bool stacked_spectra: Whether stacked spectra (of all instruments for an ObsID) should be used for this
         XSPEC spectral fit. If a stacking procedure for a particular telescope is not supported, this function will
         instead use individual spectra for an ObsID. The default is False.
@@ -139,6 +155,10 @@ def single_temp_apec_profile(
             False,
             first_fit_start_pars,
             detmap_bin,
+            max_sep,
+            cross_arf_pairs,
+            stacked_spectra,
+            telescope,
         )
         # We can recreate the fit_conf key that will have been assigned to the preceding non-cross-arf fit here, which
         #  will make it rather easier to retrieve the fit results we need to use as starting values later on
@@ -161,6 +181,8 @@ def single_temp_apec_profile(
         num_cores,
         gen_cross_arf=use_cross_arf,
         cross_arf_detmap_bin=detmap_bin,
+        cross_arf_max_sep=max_sep,
+        cross_arf_pairs=cross_arf_pairs,
         stacked_spectra=stacked_spectra,
         telescope=telescope,
     )
@@ -404,12 +426,9 @@ def single_temp_apec_profile(
                         ca_start_norm.append(Quantity(1, "cm^-5"))
                         ca_start_met.append(start_met)
 
-                # We assign them to the 'start_temp' and 'start_met' variables now because the fit_conf generator will
-                #  look at those particular variable names when creating the fit configuration storage key
-                start_temp = Quantity(ca_start_temp)
+                ca_start_temp_quant = Quantity(ca_start_temp)
                 start_norm = Quantity(ca_start_norm)
                 ca_start_met_quant = Quantity(ca_start_met)
-                start_met = ca_start_met_quant
 
                 # The start constants will always be one
                 start_con = [1] * len(ann_spec.annulus_ids)
@@ -423,7 +442,7 @@ def single_temp_apec_profile(
                 par_values = "{{{c} {nh} {t} {a} {z} {n}}}".format(
                     c="{" + " ".join([str(c) for c in start_con]) + "}",
                     nh="{" + " ".join([str(nh) for nh in start_nh]) + "}",
-                    t="{" + " ".join([str(t) for t in start_temp.value]) + "}",
+                    t="{" + " ".join([str(t) for t in ca_start_temp_quant.value]) + "}",
                     a="{" + " ".join([str(a) for a in ca_start_met_quant.value]) + "}",
                     z="{" + " ".join([str(z) for z in start_z]) + "}",
                     n="{" + " ".join([str(n) for n in start_norm.value]) + "}",
@@ -439,6 +458,8 @@ def single_temp_apec_profile(
                 ann_spec_paths = []
                 cross_arf_paths = []
                 cross_arf_rmf_paths = []
+                cross_arf_ids = []
+                any_cross_arfs = False
                 # Assembling spectrum list strings for the annuli, as well as cross-arf paths, and paths to the rmfs
                 #  they were generated with
                 for ann_id in ann_spec.annulus_ids:
@@ -455,16 +476,37 @@ def single_temp_apec_profile(
                     #  here to go through them - this list will store lists of cross-arfs for each ObsID-instrument
                     #  combo, as they have to be generated separately for each instrument of each observation
                     cur_ann_cross_arfs = []
+                    cur_ann_cross_ids: list[int] | None = None
                     for oi in oi_combos:
-                        rel_c_arfs = ann_spec.get_cross_arf_paths(oi[0], oi[1], ann_id)
-                        # This is massive overkill, as this will be setup by XGA I can almost guarantee that the keys
-                        #  will be integer cross-annulus identifiers, and they will be in the right order.
-                        cross_ids = [en for en in list(rel_c_arfs.keys())]
-                        cross_ids.sort()
+                        try:
+                            rel_c_arfs = ann_spec.get_cross_arf_paths(oi[0], oi[1], ann_id)
+                        except NotAssociatedError:
+                            rel_c_arfs = {}
+
+                        cross_ids = sorted(rel_c_arfs.keys())
+                        if len(cross_ids) > 0:
+                            any_cross_arfs = True
+
+                        if cur_ann_cross_ids is None:
+                            cur_ann_cross_ids = cross_ids
+                        elif cross_ids != cur_ann_cross_ids:
+                            raise XGADeveloperError(
+                                f"Inconsistent cross-ARF annulus IDs across ObsID-instrument combinations for "
+                                f"annulus {ann_id} of {source.name}."
+                            )
+
                         cur_ann_cross_arfs.append("{" + " ".join([rel_c_arfs[c_id] for c_id in cross_ids]) + "}")
 
-                    # Creates the list of lists of cross-arfs for the current source annulus
+                    # Creates the list of lists of cross-arfs for the current source annulus, and the list of
+                    #  contributing annulus IDs
                     cross_arf_paths.append("{" + " ".join(cur_ann_cross_arfs) + "}")
+                    cross_arf_ids.append("{" + " ".join([str(c_id) for c_id in (cur_ann_cross_ids or [])]) + "}")
+
+                if not any_cross_arfs:
+                    raise NotAssociatedError(
+                        f"No cross-ARFs are associated with the AnnularSpectra for {source.name}, so a cross-ARF "
+                        f"XSPEC fit cannot be performed."
+                    )
 
                 # Finally, the final strings for inserting into the XSPEC script template are constructed - using
                 #  new variable names to make Mypy happy, as it doesn't like list[str] variables being reassigned
@@ -472,6 +514,7 @@ def single_temp_apec_profile(
                 ann_spec_paths_str = "{" + " ".join(ann_spec_paths) + "}"
                 cross_arf_rmf_paths_str = "{" + " ".join(cross_arf_rmf_paths) + "}"
                 cross_arf_paths_str = "{" + " ".join(cross_arf_paths) + "}"
+                cross_arf_ids_str = "{" + " ".join(cross_arf_ids) + "}"
 
                 # Set up the TCL list that defines which parameters are frozen, dependent on user input
                 freezing = "{{F {n} F {ab} T F}}".format(n="T" if freeze_nh else "F", ab="T" if freeze_met else "F")
@@ -543,6 +586,7 @@ def single_temp_apec_profile(
                         str(rand_ident),
                         cross_arf_paths_str,
                         cross_arf_rmf_paths_str,
+                        cross_arf_ids_str,
                     )
 
                     script_paths.append(script_file)

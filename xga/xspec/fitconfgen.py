@@ -187,6 +187,9 @@ FIT_FUNC_ARGS = {
         "use_cross_arf": True,
         "first_fit_start_pars": True,
         "detmap_bin": True,
+        # TODO Set max_sep and cross_arf_pairs to True once AnnularSpectra supports storing multiple sets of cross-ARFs
+        "max_sep": False,
+        "cross_arf_pairs": False,
         "stacked_spectra": False,
         "telescope": False,
     },

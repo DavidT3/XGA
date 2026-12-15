@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 11/11/26, 2:06 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 11/30/26, 4:14 PM. Copyright (c) The Contributors.
 
 import os
 from collections.abc import Sequence
@@ -261,6 +261,8 @@ def _pregen_annular_spectra(
     num_cores: int = NUM_CORES,
     gen_cross_arf: bool = False,
     cross_arf_detmap_bin: int = 200,
+    cross_arf_max_sep: Quantity | int | list[Quantity | int | None] | np.ndarray | None = Quantity(60, "arcsec"),
+    cross_arf_pairs: list | np.ndarray | None = None,
     stacked_spectra: bool = False,
     telescope: str | list[str] | None = None,
 ) -> tuple[list[BaseSource] | BaseSample, dict[str, Quantity] | dict[str, list[Quantity]], list[str]]:
@@ -289,6 +291,14 @@ def _pregen_annular_spectra(
     :param int cross_arf_detmap_bin: The spatial binning applied to XMM event lists to create the detector maps used
         in the calculations of cross-arf effective areas. The default is 200, smaller values will increase the
         resolution but will cause dramatically slower calculations.
+    :param Quantity/int/List[Union[Quantity, int, None]]/np.ndarray cross_arf_max_sep: The maximum separation between
+        annuli for which a cross-ARF will be generated. Can be passed as an astropy Quantity (angular or physical
+        distance between annulus midpoints), an integer (difference in annulus indices, e.g. 1 for adjacent annuli
+        only), or None (all off-diagonal pairs). For samples, a list/array with one entry per source may be passed.
+        Default is Quantity(60, 'arcsec').
+    :param list/np.ndarray cross_arf_pairs: Explicit pairs of annulus indices for which cross-ARFs should be
+        generated. For a single source, an (N, 2) array/list of [source_ann_id, cross_ann_id] pairs (or a list of
+        such arrays/lists, one per source for a sample). Overrides cross_arf_max_sep if supplied. Default is None.
     :param bool stacked_spectra: Whether stacked spectra (of all instruments for an ObsID) should be generated. If a
         stacking procedure for a particular telescope is not supported, this function will instead use individual
         spectra for an ObsID. The default is False.
@@ -336,11 +346,13 @@ def _pregen_annular_spectra(
                 cross_arf(
                     sources,
                     radii[tel],
-                    group_spec,
-                    min_counts,
-                    min_sn,
-                    over_sample,
+                    group_spec=group_spec,
+                    min_counts=min_counts,
+                    min_sn=min_sn,
+                    over_sample=over_sample,
                     detmap_bin=cross_arf_detmap_bin,
+                    max_sep=cross_arf_max_sep,
+                    cross_arf_pairs=cross_arf_pairs,
                     num_cores=num_cores,
                 )
 
@@ -592,6 +604,7 @@ def _write_xspec_script(
     rand_ident: str | int | None = None,
     cross_arf_paths: str | None = None,
     cross_arf_rmf_paths: str | None = None,
+    cross_arf_ids: str | None = None,
 ) -> tuple[str, str, list]:
     """
     This writes out a configured XSPEC script, for global fits, annular fits, and annular fits with cross-arf
@@ -639,8 +652,8 @@ def _write_xspec_script(
     :param str cross_arf_paths: The TCL list of paths to the cross-arf files used for all the annuli
         and annuli combinations in this script.
     :param str cross_arf_rmf_paths: The TCL list of paths to the RMFs used to generate the cross-arfs.
-    :param str which_par_nh: The parameter IDs of the nH parameters values which should be zeroed for the calculation
-        of unabsorbed luminosities.
+    :param str cross_arf_ids: The TCL list of contributing annulus IDs corresponding to the cross-arfs for each
+        source annulus.
     :return: The paths to the output file and the script file, plus the presumptive entry for the fit inventory in the
         case that the fit is successful.
     :rtype: Tuple[str, str, list]
@@ -797,6 +810,7 @@ def _write_xspec_script(
             nhmtz=which_par_nh,
             cap=cross_arf_paths,
             carp=cross_arf_rmf_paths,
+            ca_ids=cross_arf_ids,
         )
 
     # Write out the filled-in template to its destination

@@ -1,5 +1,5 @@
 #  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 11/16/26, 9:26 PM. Copyright (c) The Contributors.
+#  Last modified by David J Turner (djturner@umbc.edu) 12/1/26, 7:59 AM. Copyright (c) The Contributors.
 """
 This module defines the XGA Spectrum and AnnularSpectra product classes for storing and interacting with
 X-ray spectra and their associated response and background files.
@@ -2674,39 +2674,23 @@ class AnnularSpectra(BaseAggregateProduct):
         self._obs_order: dict[int, dict[str, Any]] = {ai: {} for ai in range(self._num_ann)}
 
         # This dictionary will store the paths to cross-arfs that might be generated for this annular spectrum. That
-        #  is why there are two layers of annulus identifiers - each annulus gets one arf per every OTHER annulus
-        #  (not itself)
-        self._cross_arfs: dict[str, dict[str, dict[int, dict[int, str | None]]]] = {
-            o: {
-                i: {ai: {aii: None for aii in range(self._num_ann) if aii != ai} for ai in range(self._num_ann)}
-                for i in self._instruments[o]
-            }
-            for o in self.obs_ids
+        #  is why there are two layers of annulus identifiers - each source annulus can have cross-arfs from other
+        #  annuli (not itself), though not necessarily all of them if sparse cross-arf generation is used
+        self._cross_arfs: dict[str, dict[str, dict[int, dict[int, str]]]] = {
+            o: {i: {ai: {} for ai in range(self._num_ann)} for i in self._instruments[o]} for o in self.obs_ids
         }
         # If at any point the user decides that they want to actually access the data in the cross-arfs, which they
         #  might do to plot the response curves for instance, then the 'read on demand' method for the cross-arfs will
         #  store them in these attributes - the key structure is the same as the above _cross_arfs attribute that
         #  stores the paths to the files
         self._cross_arf_lo_ens: dict[str, dict[str, dict[int, dict[int, Quantity | None]]]] = {
-            o: {
-                i: {ai: {aii: None for aii in range(self._num_ann) if aii != ai} for ai in range(self._num_ann)}
-                for i in self._instruments[o]
-            }
-            for o in self.obs_ids
+            o: {i: {ai: {} for ai in range(self._num_ann)} for i in self._instruments[o]} for o in self.obs_ids
         }
         self._cross_arf_hi_ens: dict[str, dict[str, dict[int, dict[int, Quantity | None]]]] = {
-            o: {
-                i: {ai: {aii: None for aii in range(self._num_ann) if aii != ai} for ai in range(self._num_ann)}
-                for i in self._instruments[o]
-            }
-            for o in self.obs_ids
+            o: {i: {ai: {} for ai in range(self._num_ann)} for i in self._instruments[o]} for o in self.obs_ids
         }
         self._cross_arf_eff_areas: dict[str, dict[str, dict[int, dict[int, Quantity | None]]]] = {
-            o: {
-                i: {ai: {aii: None for aii in range(self._num_ann) if aii != ai} for ai in range(self._num_ann)}
-                for i in self._instruments[o]
-            }
-            for o in self.obs_ids
+            o: {i: {ai: {} for ai in range(self._num_ann)} for i in self._instruments[o]} for o in self.obs_ids
         }
 
         # Attributes to store ARF information
@@ -3195,23 +3179,28 @@ class AnnularSpectra(BaseAggregateProduct):
             )
 
         # Now we actually store the PATH to the file in the attribute that was set up in the init of this
-        #  class - This one is four layers deep, as every source annulus will have a cross arf for every
-        #  other annulus
+        #  class - This one is four layers deep, as each source annulus can have cross-arfs for other annuli.
+        #  We also initialise the corresponding entries in the on-demand data storage dictionaries to None so that
+        #  the getter methods know which cross-arfs have been assigned and still need to be read from disk
         self._cross_arfs[obs_id][inst][src_ann_id][cross_ann_id] = arf_path
+        self._cross_arf_lo_ens[obs_id][inst][src_ann_id][cross_ann_id] = None
+        self._cross_arf_hi_ens[obs_id][inst][src_ann_id][cross_ann_id] = None
+        self._cross_arf_eff_areas[obs_id][inst][src_ann_id][cross_ann_id] = None
 
     def get_cross_arf_paths(self, obs_id: str, inst: str, src_ann_id: int, cross_ann_id: int | None = None) -> dict:
         """
         This method allows the user to retrieve cross-arf paths for a specific ObsID-instrument spectrum of an
         annulus. For instance, passing an ObsID and Instrument, along with a src_ann_id of 1, to an annular spectrum
-        with four annuli, will return the paths to cross-arfs between annulus 1 and 0, annulus 1 and 2, and
-        annulus 1 and 3 (labelling starts at zero). If a cross_ann_id is passed in addition to a src_ann_id, then
-        that specific path will be retrieved (but still returned in a dictionary).
+        with four annuli, will return the paths to any cross-arfs associated with source annulus 1 (at most between
+        annulus 1 and 0, annulus 1 and 2, and annulus 1 and 3, though fewer may be present if sparse cross-arfs were
+        generated; labelling starts at zero). If a cross_ann_id is passed in addition to a src_ann_id, then that
+        specific path will be retrieved (but still returned in a dictionary).
 
         :param str obs_id: The ObsID of the spectrum for which you wish to retrieve cross-arf paths.
         :param str inst: The instrument of the spectrum for which you wish to retrieve cross-arf paths.
         :param int src_ann_id: The annulus ID (e.g. 1) of the spectrum you wish to retrieve cross-arf paths for.
         :param int cross_ann_id: Optionally you can specify the cross-arf annulus ID. The default is None, in which
-            case all cross-arf paths for the given source annulus will be returned.
+            case all associated cross-arf paths for the given source annulus will be returned.
         :return: A dictionary with annulus IDs as keys, and cross-arf paths as values.
         :rtype: dict
         """
@@ -3238,20 +3227,30 @@ class AnnularSpectra(BaseAggregateProduct):
                 "annular spectrum "
                 "({ls}).".format(si=cross_ann_id, ls=", ".join([str(i) for i in self.annulus_ids]))
             )
+        elif cross_ann_id is not None and cross_ann_id == src_ann_id:
+            raise ValueError(
+                f"The 'src_ann_id' and 'cross_ann_id' arguments have the same value ({src_ann_id}). They must be "
+                f"different as cross-arfs represent the contribution of one annulus to another."
+            )
 
         if cross_ann_id is None:
-            # If we pass those checks we can grab the requested cross-ARFs.
+            # If we pass those checks we can grab the requested cross-ARFs for the source annulus
             rel_arfs = self._cross_arfs[obs_id][inst][src_ann_id]
+            if len(rel_arfs) == 0:
+                raise NotAssociatedError(
+                    f"No cross-arfs have been assigned to source annulus {src_ann_id} (for {obs_id}{inst}) in "
+                    f"this annular spectrum."
+                )
         else:
+            if cross_ann_id not in self._cross_arfs[obs_id][inst][src_ann_id]:
+                raise NotAssociatedError(
+                    f"The requested cross-arf (source annulus {src_ann_id}, cross annulus {cross_ann_id}, "
+                    f"for {obs_id}{inst}) has not been assigned to this annular spectrum."
+                )
             # In this case we just want to return a single, specific, path - we will still return it in the same
             #  form though - in a dictionary with the key being the cross-arf ann id
             rel_arfs = {cross_ann_id: self._cross_arfs[obs_id][inst][src_ann_id][cross_ann_id]}
 
-        # We do a final check to make sure that no None values sneak through
-        if None in rel_arfs.values():
-            raise NotAssociatedError(
-                "One or more cross-arfs for your selection have not been assigned to this annular spectrum."
-            )
         return rel_arfs
 
     def get_cross_arf_lo_ens(self, obs_id: str, inst: str, src_ann_id: int, cross_ann_id: int | None = None) -> dict:
@@ -3388,20 +3387,29 @@ class AnnularSpectra(BaseAggregateProduct):
         cross_paths = self.get_cross_arf_paths(obs_id, inst, src_ann_id, cross_ann_id)
 
         # We cycle through the cross-arfs. Even if a cross_ann_id was specified (i.e. we've only retrieved a path for
-        #  a single cross-arf), it will still be returned in a dictionary so this will work fun
+        #  a single cross-arf), it will still be returned in a dictionary so this will work fine
         for c_a_id, rel_path in cross_paths.items():
-            # Do the actual reading of the current cross-arf file
-            arf_read = FITS(rel_path)
-            # Now store the array of lower energy limits, upper energy limits, and effective areas in the attributes
-            #  that were set up with an ObsID-Instrument-src_ann_id-cross_ann_id structure in the init of this class
-            self._cross_arf_lo_ens[obs_id][inst][src_ann_id][c_a_id] = Quantity(arf_read[1]["ENERG_LO"].read(), "keV")
-            self._cross_arf_hi_ens[obs_id][inst][src_ann_id][c_a_id] = Quantity(arf_read[1]["ENERG_HI"].read(), "keV")
-            self._cross_arf_eff_areas[obs_id][inst][src_ann_id][c_a_id] = Quantity(
-                arf_read[1]["SPECRESP"].read(), "cm^2"
-            )
+            if (
+                self._cross_arf_lo_ens[obs_id][inst][src_ann_id][c_a_id] is None
+                or self._cross_arf_hi_ens[obs_id][inst][src_ann_id][c_a_id] is None
+                or self._cross_arf_eff_areas[obs_id][inst][src_ann_id][c_a_id] is None
+            ):
+                # Do the actual reading of the current cross-arf file
+                arf_read = FITS(rel_path)
+                # Now store the array of lower energy limits, upper energy limits, and effective areas in the attributes
+                #  that were set up with an ObsID-Instrument-src_ann_id-cross_ann_id structure in the init of this class
+                self._cross_arf_lo_ens[obs_id][inst][src_ann_id][c_a_id] = Quantity(
+                    arf_read[1]["ENERG_LO"].read(), "keV"
+                )
+                self._cross_arf_hi_ens[obs_id][inst][src_ann_id][c_a_id] = Quantity(
+                    arf_read[1]["ENERG_HI"].read(), "keV"
+                )
+                self._cross_arf_eff_areas[obs_id][inst][src_ann_id][c_a_id] = Quantity(
+                    arf_read[1]["SPECRESP"].read(), "cm^2"
+                )
 
-            # And make sure to close the arf file after reading
-            arf_read.close()
+                # And make sure to close the arf file after reading
+                arf_read.close()
 
     def add_fit_data(self, model: str, tab_line: dict, lums: dict, obs_order: dict, fit_conf: str) -> None:
         """
@@ -4002,13 +4010,7 @@ class AnnularSpectra(BaseAggregateProduct):
             to reflect the maximum value of the energy scale for this curve if hi_en is greater than the highest
             energy bin.
         """
-        plt.figure(figsize=figsize)
-        # Set the plot up to look nice and professional.
-        ax = plt.gca()
-        ax.minorticks_on()
-        ax.tick_params(axis="both", direction="in", which="both", top=True, right=True)
-
-        # I retrieve the energies and effective areas for the source arf from the source spectrum specified by the
+        # We retrieve the energies and effective areas for the source arf from the source spectrum specified by the
         #  user input of src_ann_id, ObsID, and instrument. This will be used to provide context to the cross-arf
         #  plots (or to normalize them if src_arf_norm is set to True.
         src_spec = self.get_spectra(src_ann_id, obs_id, inst)
@@ -4046,6 +4048,14 @@ class AnnularSpectra(BaseAggregateProduct):
         all_lo_ens = self.get_cross_arf_lo_ens(obs_id, inst, src_ann_id)
         all_hi_ens = self.get_cross_arf_hi_ens(obs_id, inst, src_ann_id)
         all_eff_areas = self.get_cross_arf_eff_areas(obs_id, inst, src_ann_id)
+
+        # Setting up the figure after the energies and cross-ARF effective areas have been retrieved, as it
+        #  is possible that get_cross_arf_lo_ens/get_cross_arf_eff_areas will raise an error if a
+        #  particular cross-ARF is not available.
+        plt.figure(figsize=figsize)
+        ax = plt.gca()
+        ax.minorticks_on()
+        ax.tick_params(axis="both", direction="in", which="both", top=True, right=True)
 
         if not src_arf_norm:
             # Before I get to plotting the cross-arf curves, I plot the original source arf as a dashed black line
