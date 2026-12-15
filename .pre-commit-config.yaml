@@ -12,7 +12,7 @@ repos:
     -   id: check-toml
 
 -   repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.7
     hooks:
       # Runs the linter and avoids ipynb files. Also, lints the pyproject toml.
       - id: ruff-check
