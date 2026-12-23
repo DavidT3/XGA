@@ -3218,14 +3218,13 @@ class BaseSource:
         # However, if an inclusion distance has been passed, we use it to create a True-False array to define which
         #  regions we want to include.
         else:
-            for_mask = (
-                Quantity(
-                    np.array(
-                        [_dist_from_source(*self._ra_dec, r) for r in inter_regs]  # type: ignore[call-arg]
-                    )
-                )
-                < region_distance
-            )
+            #  Bind the distances to a typed list first so mypy resolves np.array against a concrete
+            #  list type rather than falling back to List[Never] on the bare comprehension
+            distances: list[float] = [
+                _dist_from_source(*self._ra_dec, r)  # type: ignore[call-arg]
+                for r in inter_regs
+            ]
+            for_mask = Quantity(np.array(distances)) < region_distance
 
         # TODO Maybe this is a candidate for some intelligent multi-threading?
         for r in np.array(inter_regs)[for_mask]:
