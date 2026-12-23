@@ -3,12 +3,13 @@
 """Utilities for packaging slimmed XGA test data archives and extracting them in CI."""
 
 import argparse
-import csv
 import os
 import shutil
 import sys
 import tarfile
 from pathlib import Path
+
+import pandas as pd
 
 # Standard filenames for the compressed test dataset archives uploaded to the GitHub Release
 DAXA_ARCHIVE_NAME = "xga-test-daxa-output.tar.gz"
@@ -72,7 +73,7 @@ def _is_needed_by_any_test_group(
 
     :param str tel: Telescope directory name (``"xmm"`` or ``"erass"``).
     :param str dir_name: Subdirectory name under ``<tel>`` (an ObsID or ``"combined"``).
-    :param dict[str, str] row: Parsed ``csv.DictReader`` row from ``inventory.csv``.
+    :param dict[str, str] row: Parsed ``inventory.csv`` row.
     :return: ``True`` if the product is consumed as an input by at least one CI test group.
     :rtype: bool
     """
@@ -213,10 +214,12 @@ def _collect_xga_output_files(repo_root: Path) -> list[Path]:
                 if p.is_file() and p.name not in ("ccf.mif", "ccf.cif", ".DS_Store")
             }
             keep_rel_files: set[str] = {"inventory.csv"}
-            with open(inv_path, newline="", encoding="utf-8") as inv_f:
-                for row in csv.DictReader(inv_f):
-                    if _is_needed_by_any_test_group(tel, child_dir.name, row):
-                        keep_rel_files |= _claimed_files_for_row(row, all_dir_files)
+            #  Read inventory fields as strings so ObsIDs with leading zeroes and empty fields are preserved. Convert
+            #  rows to dictionaries so the existing filtering and companion-file helpers can be reused unchanged
+            inventory = pd.read_csv(inv_path, dtype=str, keep_default_na=False)
+            for row in inventory.to_dict(orient="records"):
+                if _is_needed_by_any_test_group(tel, child_dir.name, row):
+                    keep_rel_files |= _claimed_files_for_row(row, all_dir_files)
 
             for rel_fn in keep_rel_files:
                 target = child_dir / rel_fn
@@ -239,7 +242,7 @@ def _should_keep_inventory_row(
     :param str test_group: Name of the GitHub Actions test group (one of ``VALID_TEST_GROUPS``).
     :param str tel: Telescope directory name (``"xmm"`` or ``"erass"``).
     :param str dir_name: Subdirectory name under ``<tel>`` (an ObsID or ``"combined"``).
-    :param dict[str, str] row: Parsed ``csv.DictReader`` row from ``inventory.csv``.
+    :param dict[str, str] row: Parsed ``inventory.csv`` row.
     :return: ``True`` if the product row and its files should be kept on disk for ``test_group``.
     :rtype: bool
     """
@@ -421,10 +424,10 @@ def _filter_xga_output_for_group(repo_root: Path, test_group: str) -> None:
             if not inv_path.is_file():
                 continue
 
-            with open(inv_path, newline="", encoding="utf-8") as inv_f:
-                reader = csv.DictReader(inv_f)
-                fieldnames = list(reader.fieldnames or [])
-                rows = list(reader)
+            #  Read all fields as strings to preserve ObsIDs, instrument identifiers, and empty values
+            inventory = pd.read_csv(inv_path, dtype=str, keep_default_na=False)
+            fieldnames = list(inventory.columns)
+            rows = inventory.to_dict(orient="records")
 
             kept_rows: list[dict[str, str]] = []
             seen_keys: set[tuple[str, str, str, str, str]] = set()
@@ -453,11 +456,8 @@ def _filter_xga_output_for_group(repo_root: Path, test_group: str) -> None:
                 else:
                     removed_rows += 1
 
-            # Rewrite inventory.csv with only the kept, deduplicated rows
-            with open(inv_path, "w", newline="", encoding="utf-8") as inv_f:
-                writer = csv.DictWriter(inv_f, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerows(kept_rows)
+            #  Rewrite inventory.csv with only the kept, deduplicated rows while preserving column order
+            pd.DataFrame(kept_rows, columns=fieldnames).to_csv(inv_path, index=False)
 
             # Determine which files in child_dir belong to the kept rows (always keeping inventory.csv)
             all_dir_files = {p.relative_to(child_dir).as_posix() for p in child_dir.rglob("*") if p.is_file()}
