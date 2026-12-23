@@ -2657,13 +2657,15 @@ class HydrostaticMass(BaseProfile1D):
                 self._masses[stor_key] = mass_dist
 
         # Whether we just calculated the hydrostatic mass, or we fetched it from storage at the beginning of this
-        #  method call, we use the distribution to calculate median and confidence limit values
-        mass_med = np.nanpercentile(mass_dist, 50, axis=0)
-        mass_lower = mass_med - np.nanpercentile(mass_dist, lower, axis=0)
-        mass_upper = np.nanpercentile(mass_dist, upper, axis=0) - mass_med
+        #  method call, we use the distribution to calculate median and confidence limit values. The percentiles
+        #  are taken on the raw values because mypy types np.nanpercentile to return a plain ndarray, so taking
+        #  percentiles of the Quantity itself would lose the .value accessor; the unit is re-attached below
+        mass_med = np.nanpercentile(mass_dist.value, 50, axis=0)
+        mass_lower = mass_med - np.nanpercentile(mass_dist.value, lower, axis=0)
+        mass_upper = np.nanpercentile(mass_dist.value, upper, axis=0) - mass_med
 
         # Set up the result to return as an astropy quantity.
-        mass_res = Quantity(np.array([mass_med.value, mass_lower.value, mass_upper.value]), mass_dist.unit)
+        mass_res = Quantity(np.array([mass_med, mass_lower, mass_upper]), mass_dist.unit)
 
         # We check to see if any of the upper limits (i.e. measured value plus +ve error) are below zero, and if so
         #  then we throw an exception up (if the profile is set to do that - it is the default behaviour).
