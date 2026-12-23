@@ -1,5 +1,5 @@
-#  This code is part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
-#  Last modified by David J Turner (djturner@umbc.edu) 7/23/26, 3:17 PM. Copyright (c) The Contributors.
+#  This code is a part of X-ray: Generate and Analyse (XGA), a module designed for the XMM Cluster Survey (XCS).
+#  Last modified by David J Turner (djturner@umbc.edu) 23/12/2026, 23:37. Copyright (c) The Contributors
 """The xga.imagetools.smooth module contains functions for convolving XGA Image and RateMap products with kernels."""
 
 from typing import Literal
@@ -409,8 +409,10 @@ def adaptive_smooth(
     else:
         widths = np.geomspace(min_size, max_size, num_widths)
         # We also need a boolean array for the csmooth-like approach to flag which pixels have already met the
-        #   target SNR
-        target_not_met = np.full_like(cropped_im, True)
+        #   target SNR. Use `np.full` with an explicit `bool` dtype rather than `np.full_like`, which would
+        #   inherit the float dtype of `cropped_im` and produce a 1.0/0.0 array that cannot be combined with
+        #   boolean masks using `&`.
+        target_not_met = np.full(cropped_im.shape, True, dtype=bool)
 
     # ====== Caches ======
     # Stores the "best difference" between kernel SNR and target SNR at each pixel. In 'asmooth', this is the
@@ -522,10 +524,10 @@ def adaptive_smooth(
         if method == "csmooth":
             if width != widths[-1]:
                 # Get an array of new pixels that meet the target SNR with a finite result if it is not the last kernel
-                pixels_meeting_target = (snr >= target_snr) & (target_not_met == True) & np.isfinite(snr)
+                pixels_meeting_target = (snr >= target_snr) & target_not_met & np.isfinite(snr)
             else:
                 # Otherwise, use the largest kernel for all pixels that have not yet met the target SNR.
-                pixels_meeting_target = target_not_met == True
+                pixels_meeting_target = target_not_met
 
             # Update the final image, and other holding arrays (e.g. kernel_sizes)
             final_image[pixels_meeting_target] = num[pixels_meeting_target] / norm[pixels_meeting_target]
