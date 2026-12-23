@@ -4748,13 +4748,15 @@ class ThermalPressure(BaseProfile1D):
                 self._pressures[radius] = press_dist
 
         # Whether we just calculated the pressure, or we fetched it from storage at the beginning of this method
-        #  call, we use the distribution to calculate median and confidence limit values
-        press_med = np.nanpercentile(press_dist, 50, axis=0)
-        press_lower = press_med - np.nanpercentile(press_dist, lower, axis=0)
-        press_upper = np.nanpercentile(press_dist, upper, axis=0) - press_med
+        #  call, we use the distribution to calculate median and confidence limit values. The percentiles
+        #  are taken on the raw values because mypy types np.nanpercentile to return a plain ndarray, so taking
+        #  percentiles of the Quantity itself would lose the .value accessor; the unit is re-attached below
+        press_med = np.nanpercentile(press_dist.value, 50, axis=0)
+        press_lower = press_med - np.nanpercentile(press_dist.value, lower, axis=0)
+        press_upper = np.nanpercentile(press_dist.value, upper, axis=0) - press_med
 
         # Set up the result to return as an astropy quantity.
-        press_res = Quantity(np.array([press_med.value, press_lower.value, press_upper.value]), press_dist.unit)
+        press_res = Quantity(np.array([press_med, press_lower, press_upper]), press_dist.unit)
 
         if not self._allow_unphysical and np.any(press_res[0] < 0):
             raise ValueError("A thermal pressure of less than zero has been measured, which is not physical.")
