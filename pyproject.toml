@@ -184,6 +184,12 @@ ignore_missing_imports = true
 module = ["tests.*"]
 disable_error_code = ["attr-defined", "arg-type"]
 
+#  The CI test-asset packaging script is a standalone utility rather than part of the
+#  typed XGA codebase, so do not enforce static typing on it
+[[tool.mypy.overrides]]
+module = ["tests.ci.manage_test_assets"]
+ignore_errors = true
+
 [tool.bandit]
 exclude_dirs = ["tests"]
 targets = ["xga"]
