@@ -241,6 +241,8 @@ class TestXSPECSingleSource(unittest.TestCase):
         # There should definitely be multiple spectra returned for our test
         #  source, so they should be in a list
         self.assertIsInstance(specs, list)
+        #  Mypy does not narrow the union through assertIsInstance, so this bare assert is required for the indexing
+        #  and iteration below despite duplicating the unittest check above.
         assert isinstance(specs, list)
 
         # We fit multiple versions of the model to these spectra, so if we try to retrieve a luminosity value from
@@ -274,6 +276,8 @@ class TestXSPECSingleSource(unittest.TestCase):
         # There should definitely be multiple spectra returned for our test
         #  source, so they should be in a list
         self.assertIsInstance(specs, list)
+        #  Mypy does not narrow the union through assertIsInstance, so this bare assert is required for the indexing
+        #  and iteration below despite duplicating the unittest check above.
         assert isinstance(specs, list)
 
         test_out_path = os.path.join(MISC_OUTPUT_TESTS, self.id())
