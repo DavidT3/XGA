@@ -799,7 +799,8 @@ def luminosity_temperature_pipeline(
             #  column names for the dataframe. Firstly though, we make sure that the measured radius is present in the
             #  data, as well as including the nH value used (a pet hate of mine when that isn't in a paper table).
             vals = [rel_src.nH.value, rel_rad.value, rel_rad_err.value]
-            cols = ["nH", o_dens, o_dens + "+-"]
+            #  Column names are all plain strings; the explicit type keeps pandas-stubs happy below
+            cols: list[str] = ["nH", o_dens, o_dens + "+-"]
 
             # If the user let XGA determine a peak coordinate for the cluster, we will need to add it to the results
             #  as all the spectra for the cluster were generated with that as the central point
@@ -1013,7 +1014,9 @@ def luminosity_temperature_pipeline(
 
             # We know that at least the radius will always be there to be added to the dataframe, so we add the
             #  information in vals and cols
-            loaded_samp_data.loc[df_row_ind, cols] = np.array(vals)
+            #  pandas-stubs only accepts a tuple of column labels for the .loc column selector, not a list;
+            #  pandas itself treats both identically for assignment
+            loaded_samp_data.loc[df_row_ind, tuple(cols)] = np.array(vals)
 
     # If the user wants to save the resulting dataframe to disk then we do so
     if save_samp_results_path is not None:
