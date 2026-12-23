@@ -3974,13 +3974,15 @@ class SpecificEntropy(BaseProfile1D):
                 self._entropies[radius] = ent_dist
 
         # Whether we just calculated the entropy, or we fetched it from storage at the beginning of this method
-        #  call, we use the distribution to calculate median and confidence limit values
-        ent_med = np.nanpercentile(ent_dist, 50, axis=0)
-        ent_lower = ent_med - np.nanpercentile(ent_dist, lower, axis=0)
-        ent_upper = np.nanpercentile(ent_dist, upper, axis=0) - ent_med
+        #  call, we use the distribution to calculate median and confidence limit values. The percentiles
+        #  are taken on the raw values because mypy types np.nanpercentile to return a plain ndarray, so taking
+        #  percentiles of the Quantity itself would lose the .value accessor; the unit is re-attached below
+        ent_med = np.nanpercentile(ent_dist.value, 50, axis=0)
+        ent_lower = ent_med - np.nanpercentile(ent_dist.value, lower, axis=0)
+        ent_upper = np.nanpercentile(ent_dist.value, upper, axis=0) - ent_med
 
         # Set up the result to return as an astropy quantity.
-        ent_res = Quantity(np.array([ent_med.value, ent_lower.value, ent_upper.value]), ent_dist.unit)
+        ent_res = Quantity(np.array([ent_med, ent_lower, ent_upper]), ent_dist.unit)
 
         if not self._allow_unphysical and np.any(ent_res[0] < 0):
             raise ValueError("A specific entropy of less than zero has been measured, which is not physical.")
