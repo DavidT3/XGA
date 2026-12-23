@@ -2657,13 +2657,15 @@ class HydrostaticMass(BaseProfile1D):
                 self._masses[stor_key] = mass_dist
 
         # Whether we just calculated the hydrostatic mass, or we fetched it from storage at the beginning of this
-        #  method call, we use the distribution to calculate median and confidence limit values
-        mass_med = np.nanpercentile(mass_dist, 50, axis=0)
-        mass_lower = mass_med - np.nanpercentile(mass_dist, lower, axis=0)
-        mass_upper = np.nanpercentile(mass_dist, upper, axis=0) - mass_med
+        #  method call, we use the distribution to calculate median and confidence limit values. The percentiles
+        #  are taken on the raw values because mypy types np.nanpercentile to return a plain ndarray, so taking
+        #  percentiles of the Quantity itself would lose the .value accessor; the unit is re-attached below
+        mass_med = np.nanpercentile(mass_dist.value, 50, axis=0)
+        mass_lower = mass_med - np.nanpercentile(mass_dist.value, lower, axis=0)
+        mass_upper = np.nanpercentile(mass_dist.value, upper, axis=0) - mass_med
 
         # Set up the result to return as an astropy quantity.
-        mass_res = Quantity(np.array([mass_med.value, mass_lower.value, mass_upper.value]), mass_dist.unit)
+        mass_res = Quantity(np.array([mass_med, mass_lower, mass_upper]), mass_dist.unit)
 
         # We check to see if any of the upper limits (i.e. measured value plus +ve error) are below zero, and if so
         #  then we throw an exception up (if the profile is set to do that - it is the default behaviour).
@@ -2826,10 +2828,12 @@ class HydrostaticMass(BaseProfile1D):
         else:
             bar_frac_dist = gas_mass_dist / hy_mass_dist
 
-        bfrac_med = np.nanpercentile(bar_frac_dist, 50, axis=0)
-        bfrac_lower = bfrac_med - np.nanpercentile(bar_frac_dist, lower, axis=0)
-        bfrac_upper = np.nanpercentile(bar_frac_dist, upper, axis=0) - bfrac_med
-        bar_frac_res = Quantity([bfrac_med.value, bfrac_lower.value, bfrac_upper.value])
+        #  Percentiles are taken on the raw values because mypy types np.nanpercentile to return a plain
+        #  ndarray, so taking percentiles of the Quantity itself would lose the .value accessor
+        bfrac_med = np.nanpercentile(bar_frac_dist.value, 50, axis=0)
+        bfrac_lower = bfrac_med - np.nanpercentile(bar_frac_dist.value, lower, axis=0)
+        bfrac_upper = np.nanpercentile(bar_frac_dist.value, upper, axis=0) - bfrac_med
+        bar_frac_res = Quantity([bfrac_med, bfrac_lower, bfrac_upper])
 
         return bar_frac_res, bar_frac_dist
 
@@ -3970,13 +3974,15 @@ class SpecificEntropy(BaseProfile1D):
                 self._entropies[radius] = ent_dist
 
         # Whether we just calculated the entropy, or we fetched it from storage at the beginning of this method
-        #  call, we use the distribution to calculate median and confidence limit values
-        ent_med = np.nanpercentile(ent_dist, 50, axis=0)
-        ent_lower = ent_med - np.nanpercentile(ent_dist, lower, axis=0)
-        ent_upper = np.nanpercentile(ent_dist, upper, axis=0) - ent_med
+        #  call, we use the distribution to calculate median and confidence limit values. The percentiles
+        #  are taken on the raw values because mypy types np.nanpercentile to return a plain ndarray, so taking
+        #  percentiles of the Quantity itself would lose the .value accessor; the unit is re-attached below
+        ent_med = np.nanpercentile(ent_dist.value, 50, axis=0)
+        ent_lower = ent_med - np.nanpercentile(ent_dist.value, lower, axis=0)
+        ent_upper = np.nanpercentile(ent_dist.value, upper, axis=0) - ent_med
 
         # Set up the result to return as an astropy quantity.
-        ent_res = Quantity(np.array([ent_med.value, ent_lower.value, ent_upper.value]), ent_dist.unit)
+        ent_res = Quantity(np.array([ent_med, ent_lower, ent_upper]), ent_dist.unit)
 
         if not self._allow_unphysical and np.any(ent_res[0] < 0):
             raise ValueError("A specific entropy of less than zero has been measured, which is not physical.")
@@ -4742,13 +4748,15 @@ class ThermalPressure(BaseProfile1D):
                 self._pressures[radius] = press_dist
 
         # Whether we just calculated the pressure, or we fetched it from storage at the beginning of this method
-        #  call, we use the distribution to calculate median and confidence limit values
-        press_med = np.nanpercentile(press_dist, 50, axis=0)
-        press_lower = press_med - np.nanpercentile(press_dist, lower, axis=0)
-        press_upper = np.nanpercentile(press_dist, upper, axis=0) - press_med
+        #  call, we use the distribution to calculate median and confidence limit values. The percentiles
+        #  are taken on the raw values because mypy types np.nanpercentile to return a plain ndarray, so taking
+        #  percentiles of the Quantity itself would lose the .value accessor; the unit is re-attached below
+        press_med = np.nanpercentile(press_dist.value, 50, axis=0)
+        press_lower = press_med - np.nanpercentile(press_dist.value, lower, axis=0)
+        press_upper = np.nanpercentile(press_dist.value, upper, axis=0) - press_med
 
         # Set up the result to return as an astropy quantity.
-        press_res = Quantity(np.array([press_med.value, press_lower.value, press_upper.value]), press_dist.unit)
+        press_res = Quantity(np.array([press_med, press_lower, press_upper]), press_dist.unit)
 
         if not self._allow_unphysical and np.any(press_res[0] < 0):
             raise ValueError("A thermal pressure of less than zero has been measured, which is not physical.")

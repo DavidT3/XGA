@@ -1767,11 +1767,13 @@ class AggregateLightCurve(BaseAggregateProduct):
             except NotAssociatedError:
                 continue
 
+            #  TODO(#1688): get_lightcurves can return a list when several ObsIDs of this telescope+instrument
+            #  share a time chunk; iterate over the result instead of assuming a single curve once fixed
             # Append the current time chunk's chosen instrument's GTIs to the list
             if which_gti == "src":
-                rel_gti = rel_lc.src_gti
+                rel_gti = rel_lc.src_gti  # type: ignore[attr-defined]
             elif which_gti == "bck":
-                rel_gti = rel_lc.bck_gti
+                rel_gti = rel_lc.bck_gti  # type: ignore[attr-defined]
 
             gtis.append(rel_gti)
             rel_tc = np.full(len(rel_gti), tc_id)
@@ -1973,7 +1975,9 @@ class AggregateLightCurve(BaseAggregateProduct):
             #  error to their lists - the get_data method of the LightCurve class
             #  will handle fractional exposure correction and the conversion of
             #  times to date-times (if the user requested that)
-            rel_cr, rel_cr_err, rel_time = rel_lc.get_data(date_time, fracexp_corr)
+            #  TODO(#1688): get_lightcurves can return a list when several ObsIDs of this telescope+instrument
+            #  share a time chunk; iterate over the result instead of assuming a single curve once fixed
+            rel_cr, rel_cr_err, rel_time = rel_lc.get_data(date_time, fracexp_corr)  # type: ignore[attr-defined]
             rel_tc = np.full(len(rel_cr), tc_id)
 
             cr_data.append(rel_cr)
@@ -2630,7 +2634,7 @@ class AggregateLightCurve(BaseAggregateProduct):
                     label.set(y=label.get_position()[1] - 0.03, rotation=40, horizontalalignment="right")
 
                 # This is what _might_ trigger the NotAssociatedError
-                rel_lcs = self.get_lightcurves(tc_id, inst=inst)
+                rel_lcs = self.get_lightcurves(int(tc_id), inst=inst)
             except NotAssociatedError:
                 continue
 

@@ -3029,13 +3029,14 @@ class BaseSource:
                 # Hopefully this bodge doesn't have any unforeseen consequences
                 if reg_dict[tel][obs_id][0] is not None and len(reg_dict[tel][obs_id]) > 1:
                     # Quickly calculating the distance between source and center of regions, then sorting
-                    # and getting indices. Then we only match to the closest 5 regions.
-                    diff_sort = np.array(
-                        [
-                            _dist_from_source(*self._ra_dec, r)  # type: ignore[call-arg]
-                            for r in reg_dict[tel][obs_id]
-                        ]
-                    ).argsort()
+                    # and getting indices. Then we only match to the closest 5 regions. The distances are
+                    #  bound to a typed list first so mypy resolves np.array against a concrete list type
+                    #  rather than falling back to List[Never] on the bare comprehension
+                    distances: list[float] = [
+                        _dist_from_source(*self._ra_dec, r)  # type: ignore[call-arg]
+                        for r in reg_dict[tel][obs_id]
+                    ]
+                    diff_sort = np.array(distances).argsort()
 
                     # Unfortunately, due to a limitation of the regions module, we need images
                     #  to do this contains match...
@@ -3217,14 +3218,13 @@ class BaseSource:
         # However, if an inclusion distance has been passed, we use it to create a True-False array to define which
         #  regions we want to include.
         else:
-            for_mask = (
-                Quantity(
-                    np.array(
-                        [_dist_from_source(*self._ra_dec, r) for r in inter_regs]  # type: ignore[call-arg]
-                    )
-                )
-                < region_distance
-            )
+            #  Bind the distances to a typed list first so mypy resolves np.array against a concrete
+            #  list type rather than falling back to List[Never] on the bare comprehension
+            distances: list[float] = [
+                _dist_from_source(*self._ra_dec, r)  # type: ignore[call-arg]
+                for r in inter_regs
+            ]
+            for_mask = Quantity(np.array(distances)) < region_distance
 
         # TODO Maybe this is a candidate for some intelligent multi-threading?
         for r in np.array(inter_regs)[for_mask]:
@@ -7373,9 +7373,10 @@ class BaseSource:
             for incr, par_index in enumerate(fit_data[p_key]):
                 new_data[incr, :] = fit_data[p_key][par_index]
 
-            # Just makes the output a little nicer if there is only one entry
+            # Just makes the output a little nicer if there is only one entry. The result is annotated
+            #  as a plain ndarray because it is either a 1D row (new_data[0]) or the whole 2D array
             if new_data.shape[0] == 1:
-                out_arr = new_data[0]
+                out_arr: np.ndarray = new_data[0]
             else:
                 out_arr = new_data
 
@@ -8441,19 +8442,21 @@ class BaseSource:
                         )
                         obs_inst.append([obs_id, inst])
 
-                # Make our storage lists into arrays, easier to work with that way
-                obs_inst = np.array(obs_inst)  # type: ignore[assignment]
-                snrs = np.array(snrs)  # type: ignore[assignment]
+                # Make our storage lists into arrays, easier to work with that way. The arrays are kept in
+                #  separate variables so the list types inferred from the append loops above are not
+                #  overwritten, which would leave the re-ordering below indexing a list with an array
+                obs_inst_arr = np.array(obs_inst)
+                snrs_arr = np.array(snrs)
 
                 # We want to order the output by SNR, with the lowest being first and the highest being last, so we
                 #  use a numpy function to output the index order needed to re-order our two arrays
-                reorder_snrs = np.argsort(snrs)
+                reorder_snrs = np.argsort(snrs_arr)
                 # Then we use that to re-order them
-                snrs = snrs[reorder_snrs]  # type: ignore[assignment]
-                obs_inst = obs_inst[reorder_snrs]
+                snrs_arr = snrs_arr[reorder_snrs]
+                obs_inst_arr = obs_inst_arr[reorder_snrs]
 
-                obs_inst_dict[tel] = obs_inst
-                snrs_dict[tel] = snrs
+                obs_inst_dict[tel] = obs_inst_arr
+                snrs_dict[tel] = snrs_arr
             except NoProductAvailableError:
                 if not stacked_inst:
                     warn(
@@ -8527,8 +8530,10 @@ class BaseSource:
                         cnts.append(self.get_counts(outer_radius, tel, self.default_coord, lo_en, hi_en, obs_id, inst))
                         obs_inst.append([obs_id, inst])
 
-                # Make our storage lists into arrays, easier to work with that way
-                obs_inst = np.array(obs_inst)  # type: ignore[assignment]
+                # Make our storage lists into arrays, easier to work with that way. The ObsID-instrument
+                #  array is kept in a separate variable so the list type inferred above is not overwritten
+                #  by the array conversion, which would leave the re-ordering below indexing a list
+                obs_inst_arr = np.array(obs_inst)
                 cnts = Quantity(cnts)  # type: ignore[assignment]
 
                 # We want to order the output by counts, with the lowest being first and the highest being last, so we
@@ -8536,9 +8541,9 @@ class BaseSource:
                 reorder_cnts = np.argsort(cnts)
                 # Then we use that to re-order them
                 cnts = cnts[reorder_cnts]
-                obs_inst = obs_inst[reorder_cnts]
+                obs_inst_arr = obs_inst_arr[reorder_cnts]
 
-                obs_inst_dict[tel] = obs_inst
+                obs_inst_dict[tel] = obs_inst_arr
                 cnts_dict[tel] = cnts
             except NoProductAvailableError:
                 if not stacked_inst:

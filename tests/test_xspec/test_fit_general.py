@@ -11,6 +11,7 @@ import numpy.testing as npt
 from astropy.units import Quantity, Unit
 
 from xga.samples import ClusterSample
+from xga.sources import GalaxyCluster
 from xga.xspec.fit import custom_xspec_fit, general_model_fit, single_temp_apec
 from xga.xspec.fitconfgen import fit_conf_from_function
 
@@ -23,18 +24,41 @@ class TestXSPECSingleSource(unittest.TestCase):
     sample class instances.
     """
 
-    test_src: Any
-    no_fits_src: Any
+    _test_src: GalaxyCluster | None = None
+    _no_fits_src: GalaxyCluster | None = None
     out_rad: Quantity
 
     @classmethod
     def setUpClass(cls) -> None:
-        """Initialise shared and unshared test sources for single-source XSPEC fitting tests."""
-        cls.test_src = get_test_source("all")
-
-        cls.no_fits_src = get_test_source("all", shared=False, load_fits=False)
+        """Initialise the aperture radius and reset lazy test source attributes for single-source XSPEC tests."""
+        # Reset the class-level source references so they are lazily initialised on first access by a test method
+        #  (after any earlier tests in the suite have generated and registered spectra in inventory.csv)
+        cls._test_src = None
+        cls._no_fits_src = None
 
         cls.out_rad = Quantity(500, "kpc")
+
+    @property
+    def test_src(self) -> GalaxyCluster:
+        """
+        Lazily initialise and return the shared test source so spectra generated earlier in the test run
+        are loaded from ``inventory.csv`` rather than regenerated across separate instances.
+        """
+        if type(self)._test_src is None:
+            # Refresh the shared source instance from disk if an earlier test class cached it before
+            #  _pregen_spectra generated the 500 kpc spectra
+            type(self)._test_src = get_test_source("all", shared=False, load_fits=True)
+        return type(self)._test_src  # type: ignore[return-value]
+
+    @property
+    def no_fits_src(self) -> GalaxyCluster:
+        """
+        Lazily initialise and return an unshared test source with ``load_fits=False`` so spectra generated
+        by ``test_global_single_temp_apec`` are loaded from disk rather than regenerated.
+        """
+        if type(self)._no_fits_src is None:
+            type(self)._no_fits_src = get_test_source("all", shared=False, load_fits=False)
+        return type(self)._no_fits_src  # type: ignore[return-value]
 
     def test_global_single_temp_apec(self) -> None:
         """Tests fitting a global single-temperature APEC model with stacked and non-stacked spectra."""
@@ -217,6 +241,9 @@ class TestXSPECSingleSource(unittest.TestCase):
         # There should definitely be multiple spectra returned for our test
         #  source, so they should be in a list
         self.assertIsInstance(specs, list)
+        #  Mypy does not narrow the union through assertIsInstance, so this bare assert is required for the indexing
+        #  and iteration below despite duplicating the unittest check above.
+        assert isinstance(specs, list)
 
         # We fit multiple versions of the model to these spectra, so if we try to retrieve a luminosity value from
         #  a spectrum instance WITHOUT passing a fit configuration, it should raise an error.
@@ -249,6 +276,9 @@ class TestXSPECSingleSource(unittest.TestCase):
         # There should definitely be multiple spectra returned for our test
         #  source, so they should be in a list
         self.assertIsInstance(specs, list)
+        #  Mypy does not narrow the union through assertIsInstance, so this bare assert is required for the indexing
+        #  and iteration below despite duplicating the unittest check above.
+        assert isinstance(specs, list)
 
         test_out_path = os.path.join(MISC_OUTPUT_TESTS, self.id())
         os.makedirs(test_out_path, exist_ok=True)
@@ -462,18 +492,12 @@ class TestBaseSample(unittest.TestCase):
     """Tests for XSPEC fitting functions operating on ClusterSample instances."""
 
     test_smp: ClusterSample
-    smp_odd_tels: ClusterSample
 
     @classmethod
     def setUpClass(cls) -> None:
-        """Initialise test ClusterSample instances for sample-level XSPEC tests."""
+        """Initialise the shared ClusterSample instance for sample-level XSPEC tests."""
         # Retrieve a shared ClusterSample instance with all available missions
         cls.test_smp = get_test_sample("all")
-
-        # Retrieve a separate unshared ClusterSample instance and disassociate eROSITA from the first cluster
-        #  so we can test sample retrieval when members have differing telescope coverage
-        cls.smp_odd_tels = get_test_sample("all", shared=False)
-        cls.smp_odd_tels[0].disassociate_obs("erass")
 
     def test_lx_w_stacked_spectra(self) -> None:
         """Tests retrieving stacked-spectra luminosities from a ClusterSample."""
@@ -489,11 +513,17 @@ class TestBaseSample(unittest.TestCase):
         Testing that for samples where sources don't have the same telescopes assigned, the Lx and Tx
         can be retrieved.
         """
+        # Instantiate the unshared ClusterSample here (after test_lx_w_stacked_spectra has generated and written
+        #  the r500 spectra to inventory.csv) so both clusters load the existing spectra from disk rather than
+        #  regenerating them, then disassociate eROSITA from the first cluster to test mixed telescope coverage
+        smp_odd_tels = get_test_sample("all", shared=False)
+        smp_odd_tels[0].disassociate_obs("erass")
+
         # Fit the sample where the first cluster lacks eROSITA data, then check that Lx pads the missing
         #  cluster's eROSITA luminosity with NaN while returning a 2-element Quantity
-        single_temp_apec(self.smp_odd_tels, "r500", stacked_spectra=True, spectrum_checking=False)
+        single_temp_apec(smp_odd_tels, "r500", stacked_spectra=True, spectrum_checking=False)
 
-        cur_lx = self.smp_odd_tels.Lx("r500", "erass", stacked_spectra=True)
+        cur_lx = smp_odd_tels.Lx("r500", "erass", stacked_spectra=True)
 
         self.assertIsInstance(cur_lx, Quantity)
         self.assertEqual(len(cur_lx), 2)

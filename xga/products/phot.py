@@ -2821,7 +2821,7 @@ class Image(BaseProduct):
             # Need to save the new state of this type of region being displayed in the dictionary thats used
             #  to keep track of such things. The invert function just switches whatever entry was already there
             #  (True or False) to the opposite (False or True).
-            self._cur_act_reg_type["EXT"] = np.invert(self._cur_act_reg_type["EXT"])
+            self._cur_act_reg_type["EXT"] = not self._cur_act_reg_type["EXT"]
 
             # Then the colour of the button is switched to indicate whether its toggled on or not
             if self._cur_act_reg_type["EXT"]:
@@ -2840,7 +2840,7 @@ class Image(BaseProduct):
             :param event: The matplotlib event passed through from the button press that triggers this method.
             """
             # See the _toggle_ext method for comments explaining
-            self._cur_act_reg_type["PNT"] = np.invert(self._cur_act_reg_type["PNT"])
+            self._cur_act_reg_type["PNT"] = not self._cur_act_reg_type["PNT"]
             if self._cur_act_reg_type["PNT"]:
                 self._pnt_src_button.color = self._but_act_col
             else:
@@ -2856,7 +2856,7 @@ class Image(BaseProduct):
             :param event: The matplotlib event passed through from the button press that triggers this method.
             """
             # See the _toggle_ext method for comments explaining
-            self._cur_act_reg_type["OTH"] = np.invert(self._cur_act_reg_type["OTH"])
+            self._cur_act_reg_type["OTH"] = not self._cur_act_reg_type["OTH"]
             if self._cur_act_reg_type["OTH"]:
                 self._oth_src_button.color = self._but_act_col
             else:
@@ -2872,7 +2872,7 @@ class Image(BaseProduct):
             :param event: The matplotlib event passed through from the button press that triggers this method.
             """
             # See the _toggle_ext method for comments explaining
-            self._cur_act_reg_type["CUST"] = np.invert(self._cur_act_reg_type["CUST"])
+            self._cur_act_reg_type["CUST"] = not self._cur_act_reg_type["CUST"]
             if self._cur_act_reg_type["CUST"]:
                 self._cust_src_button.color = self._but_act_col
             else:
