@@ -19,7 +19,7 @@ classifiers = [
 ]
 dependencies = [
     "astropy>=7.0.0",
-    "numpy>=1.26.4",
+    "numpy>=2.0.0",
     "tqdm>=4.66.4",
     "regions>=0.9",
     "pandas>=2.2.2",
