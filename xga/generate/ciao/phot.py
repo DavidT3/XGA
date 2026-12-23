@@ -82,7 +82,9 @@ def chandra_image_expmap(
     # These lists are to contain the lists of commands/paths/etc for each of the individual sources passed
     # to this function.
     sources_cmds = []
-    sources_paths = []
+    #  Paths are stored as arrays of either 0D or 2D shape (empty placeholder vs per-output file lists),
+    #  so the element type is declared explicitly rather than inferred from the first, 1D, append
+    sources_paths: list[np.ndarray[tuple[int, ...], Any]] = []
     # This contains any other information that will be needed to instantiate the class
     # once the CIAO cmd has run.
     sources_extras = []
