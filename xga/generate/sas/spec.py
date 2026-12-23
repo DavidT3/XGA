@@ -1195,7 +1195,9 @@ def cross_arf(
                 # Go through and concatenate things to the source lists defined above
                 src_cmds = np.concatenate([src_cmds, [cmd]])
                 src_out_types.append("cross arfs")
-                src_extras = np.concatenate([src_extras, [extra_info]])
+                #  Wrap the extra info in an array before concatenating: at runtime a bare list already
+                #  becomes an object array, but mypy only accepts array arguments to np.concatenate
+                src_extras = np.concatenate([src_extras, np.array([extra_info])])
 
         # This adds the current sources final commands to the 'all sources' lists
         all_cmds.append(src_cmds)
