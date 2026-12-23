@@ -14,12 +14,13 @@ import pandas as pd
 # Standard filenames for the compressed test dataset archives uploaded to the GitHub Release
 DAXA_ARCHIVE_NAME = "xga-test-daxa-output.tar.gz"
 XGA_OUTPUT_ARCHIVE_NAME = "xga-test-xga-output.tar.gz"
-XSPEC_APEC_ARCHIVE_NAME = "xga-test-xspec-apec-3.1.3.tar.gz"
 
-# XSPEC APEC v3.1.3 continuum and line FITS tables required by HEASoft 6.36 in the Fornax CI container
-_XSPEC_APEC_FILES: tuple[str, ...] = (
-    "apec_v3.1.3_coco.fits",
-    "apec_v3.1.3_line.fits",
+#  Keep the APEC version in one place so archive and table names remain synchronized when HEASoft changes
+XSPEC_APEC_VERSION = "3.1.3"
+XSPEC_APEC_ARCHIVE_NAME = f"xga-test-xspec-apec-{XSPEC_APEC_VERSION}.tar.gz"
+XSPEC_APEC_FILES: tuple[str, ...] = (
+    f"apec_v{XSPEC_APEC_VERSION}_coco.fits",
+    f"apec_v{XSPEC_APEC_VERSION}_line.fits",
 )
 _DEFAULT_FORNAX_MODELDATA_DIR = Path("/shared-storage/support-data/heasoft-6.36/spectral/modelData")
 
@@ -480,10 +481,10 @@ def _filter_xga_output_for_group(repo_root: Path, test_group: str) -> None:
 
 def _resolve_local_heasoft_modeldata_dir(explicit_dir: Path | None = None) -> Path | None:
     """
-    Locate the local HEASoft ``spectral/modelData`` directory containing the XSPEC APEC v3.1.3 tables.
+    Locate the local HEASoft ``spectral/modelData`` directory containing the configured XSPEC APEC tables.
 
     :param Path | None explicit_dir: Optional user-supplied path to ``spectral/modelData``.
-    :return: Resolved directory path if found and containing the APEC v3.1.3 files, otherwise ``None``.
+    :return: Resolved directory path if found and containing the configured APEC files, otherwise ``None``.
     :rtype: Path | None
     """
     candidates: list[Path] = []
@@ -501,7 +502,7 @@ def _resolve_local_heasoft_modeldata_dir(explicit_dir: Path | None = None) -> Pa
     candidates.append(Path(sys.prefix).resolve() / "heasoft" / "spectral" / "modelData")
 
     for cand in candidates:
-        if cand.is_dir() and all((cand / fn).is_file() for fn in _XSPEC_APEC_FILES):
+        if cand.is_dir() and all((cand / fn).is_file() for fn in XSPEC_APEC_FILES):
             return cand
 
     return None
@@ -513,13 +514,13 @@ def package_assets(
     heasoft_modeldata_dir: Path | None = None,
 ) -> None:
     """
-    Build compressed tarballs for the XGA test dataset (``daxa_output``, ``xga_output``, and XSPEC APEC v3.1.3
+    Build compressed tarballs for the XGA test dataset (``daxa_output``, ``xga_output``, and configured XSPEC APEC
     modelData tables).
 
     :param Path repo_root: Path to the XGA repository root directory.
     :param Path output_dir: Directory where ``*.tar.gz`` archives will be written.
     :param Path | None heasoft_modeldata_dir: Optional path to the local HEASoft ``spectral/modelData`` directory
-        containing ``apec_v3.1.3_coco.fits`` and ``apec_v3.1.3_line.fits``.
+        containing the configured APEC continuum and line FITS files.
     """
     # Ensure the destination directory for the built tarballs exists
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -542,18 +543,18 @@ def package_assets(
                 tar.add(repo_root / rel_path, arcname=str(rel_path))
         print(f"Packaged {len(xga_files)} files into {xga_tar_path}")
 
-    # Package the XSPEC APEC v3.1.3 continuum and line FITS tables so CI jobs can extract them from the GitHub
+    # Package the configured XSPEC APEC continuum and line FITS tables so CI jobs can extract them from the GitHub
     #  Release without querying HEASARC on cache misses
     modeldata_dir = _resolve_local_heasoft_modeldata_dir(heasoft_modeldata_dir)
     if modeldata_dir is not None:
         apec_tar_path = output_dir / XSPEC_APEC_ARCHIVE_NAME
         with tarfile.open(apec_tar_path, "w:gz") as tar:
-            for apec_fn in _XSPEC_APEC_FILES:
+            for apec_fn in XSPEC_APEC_FILES:
                 tar.add(modeldata_dir / apec_fn, arcname=apec_fn)
-        print(f"Packaged {len(_XSPEC_APEC_FILES)} XSPEC APEC files from {modeldata_dir} into {apec_tar_path}")
+        print(f"Packaged {len(XSPEC_APEC_FILES)} XSPEC APEC files from {modeldata_dir} into {apec_tar_path}")
     else:
         print(
-            "Warning: Could not locate apec_v3.1.3_coco.fits and apec_v3.1.3_line.fits locally; "
+            f"Warning: Could not locate {XSPEC_APEC_FILES[0]} and {XSPEC_APEC_FILES[1]} locally; "
             f"skipping {XSPEC_APEC_ARCHIVE_NAME}."
         )
 
@@ -591,7 +592,7 @@ def extract_assets(
     :param Path assets_dir: Directory containing downloaded ``*.tar.gz`` release assets.
     :param str | None test_group: Optional GitHub Actions test group name (from ``VALID_TEST_GROUPS``) used to filter
         ``tests/test_data/xga_output/`` so only the pre-generated products appropriate for that group remain.
-    :param Path xspec_modeldata_dir: Destination directory for XSPEC ``apec_v3.1.3_*.fits`` modelData tables when
+    :param Path xspec_modeldata_dir: Destination directory for the configured XSPEC APEC modelData tables when
         running inside the Fornax container.
     """
     # Extract the DAXA observation data and pre-generated XGA output archives directly into the repository root
@@ -602,7 +603,7 @@ def extract_assets(
             print(f"Extracting {archive_path} into {repo_root}")
             _safe_extract_tar(archive_path, repo_root)
 
-    # If the XSPEC APEC v3.1.3 archive is present and the parent HEASoft spectral directory exists (as inside the
+    # If the configured XSPEC APEC archive is present and the parent HEASoft spectral directory exists (as inside the
     #  Fornax container), extract the APEC continuum and line tables directly into xspec_modeldata_dir
     apec_archive_path = assets_dir / XSPEC_APEC_ARCHIVE_NAME
     if apec_archive_path.is_file() and xspec_modeldata_dir.parent.is_dir():
@@ -657,7 +658,7 @@ def main() -> None:
         "--heasoft-modeldata-dir",
         type=Path,
         default=None,
-        help="Optional path to the local HEASoft spectral/modelData directory containing APEC v3.1.3 files.",
+        help="Optional path to the local HEASoft spectral/modelData directory containing the configured APEC files.",
     )
 
     # Configure the 'extract' subcommand used inside the Fornax container during GitHub Actions runs

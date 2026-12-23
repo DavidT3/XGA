@@ -68,7 +68,7 @@ The GitHub Actions test workflow (`run_tests.yml`) mounts XMM-Newton CCF (`xmm/d
 
 * `xga-test-daxa-output.tar.gz`: Minimal processed DAXA observation files (`*finalevents.fits`, `*cleanevents.fits`, attitude/aspect/badpix/mask files, `ccf.cif`, `*SUM.SAS`, Chandra images/exposure maps) and census/blacklist CSVs required by `tests/test_data/config/xga.cfg`.
 * `xga-test-xga-output.tar.gz`: Pre-generated XGA products and XSPEC fit outputs under `tests/test_data/xga_output/` required as inputs by at least one CI test group (excluding `tempdir_*` directories, machine-specific calibration indices, and test-endpoint products such as non-`0.5-2.0 keV` images/exposure maps, PSF grids, PSF-corrected images, ungrouped/non-default spectra, `profiles/` pickles, and `test_figures/` / `test_data/` outputs).
-* `xga-test-xspec-apec-3.1.3.tar.gz`: XSPEC APEC v3.1.3 continuum (`apec_v3.1.3_coco.fits`) and emission-line (`apec_v3.1.3_line.fits`) modelData tables required by HEASoft 6.36 inside the Fornax container so CI jobs never have to download them from HEASARC.
+* `xga-test-xspec-apec-<APEC_VERSION>.tar.gz`: XSPEC APEC continuum (`apec_v<APEC_VERSION>_coco.fits`) and emission-line (`apec_v<APEC_VERSION>_line.fits`) modelData tables required by HEASoft 6.36 inside the Fornax container so CI jobs never have to download them from HEASARC. The version is defined by `XSPEC_APEC_VERSION` in `tests/ci/manage_test_assets.py` (currently `3.1.3`).
 
 ### 1. Package the archives locally
 
