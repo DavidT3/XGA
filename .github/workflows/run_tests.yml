@@ -337,8 +337,8 @@ jobs:
           fi
           ls -la /tmp/erosita_caldb4DR1
 
-      # Authenticate to GHCR with GITHUB_TOKEN so parallel test jobs do not share anonymous per-IP connection
-      #  limits, then pull the NASA Fornax high-energy astrophysics container image
+      #  Authenticate to GHCR with GITHUB_TOKEN so parallel jobs do not share anonymous per-IP download limits;
+      #  this avoids rate-limit failures when pulling the Fornax image, then pull the container image
       - name: Pull NASA Fornax HEA container image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -490,8 +490,8 @@ jobs:
             ls -la /tmp/nasa-heasarc/caldb/data/SRG/caldb4DR1 | head -n 5
           fi
 
-      # Authenticate to GHCR with GITHUB_TOKEN so parallel test jobs do not share anonymous per-IP connection
-      #  limits, then pull the NASA Fornax high-energy astrophysics container image
+      #  Authenticate to GHCR with GITHUB_TOKEN so parallel jobs do not share anonymous per-IP download limits;
+      #  this avoids rate-limit failures when pulling the Fornax image, then pull the container image
       - name: Pull NASA Fornax HEA container image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
