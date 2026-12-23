@@ -20,14 +20,17 @@ if [ ! -e "$SUPPORT_DATA_DIR" ] && [ -d "/shared-storage/support-data" ]; then
 fi
 _XSPEC_MODELDATA_DIR="/shared-storage/support-data/heasoft-6.36/spectral/modelData"
 mkdir -p "$_XSPEC_MODELDATA_DIR" 2>/dev/null || true
+#  Extract the release APEC archive only when at least one required table is absent. This avoids overwriting
+#  existing modelData files while ensuring both continuum and line tables are available before XSPEC is used
 if [ -d "$_XSPEC_MODELDATA_DIR" ] && [ -f "/ci-assets/xga-test-xspec-apec-3.1.3.tar.gz" ] && { [ ! -f "$_XSPEC_MODELDATA_DIR/apec_v3.1.3_coco.fits" ] || [ ! -f "$_XSPEC_MODELDATA_DIR/apec_v3.1.3_line.fits" ]; }; then
     echo "Extracting XSPEC APEC v3.1.3 modelData archive from /ci-assets..."
     tar -xzf "/ci-assets/xga-test-xspec-apec-3.1.3.tar.gz" -C "$_XSPEC_MODELDATA_DIR"
 fi
+#  Check each required table individually so partial installations are repaired without replacing existing files
 for _apec_file in apec_v3.1.3_coco.fits apec_v3.1.3_line.fits; do
     if [ -d "$_XSPEC_MODELDATA_DIR" ] && [ ! -f "$_XSPEC_MODELDATA_DIR/$_apec_file" ]; then
-        # Prefer copying the APEC table from the cached /ci-assets mount if present; fall back to
-        #  downloading directly from HEASARC only when running outside the GitHub Actions release asset setup
+        #  Prefer copying the APEC table from the cached /ci-assets mount. If it is unavailable, download the
+        #  same table from HEASARC so local or non-GitHub Actions runs can still initialize modelData
         if [ -f "/ci-assets/$_apec_file" ]; then
             echo "Copying cached XSPEC modelData file $_apec_file from /ci-assets..."
             cp "/ci-assets/$_apec_file" "$_XSPEC_MODELDATA_DIR/$_apec_file"
