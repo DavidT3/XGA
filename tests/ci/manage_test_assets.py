@@ -36,6 +36,9 @@ VALID_TEST_GROUPS: tuple[str, ...] = (
     "sourcetools-physics",
 )
 
+# Missions with explicit inventory filtering rules. Other discovered missions are preserved rather than filtered
+FILTERED_OUTPUT_TELESCOPES: tuple[str, ...] = ("xmm", "erass")
+
 # AnnularSpectra set_ident values required as inputs by downstream test groups:
 #  - 43417875: 4-annulus XMM set inspected by tests/test_sources/test_retrieval_correctness.py (core-and-product-tests)
 #  - 46714976, 26023640: 3-annulus XMM (with cross-ARFs) and eRASS sets fitted in tests/test_xspec/test_fit_profile.py
@@ -59,6 +62,30 @@ _KEPT_GLOBAL_SPEC_RADII: tuple[str, ...] = (
     "ro0.04875315022948965",
     "ro0.12227784385281919",
 )
+
+
+def is_os_metadata_file(path: Path) -> bool:
+    """
+    Determine whether a path is an operating-system metadata file that should not be treated as an XGA product.
+
+    :param Path path: File path to inspect.
+    :return: ``True`` for Finder metadata and AppleDouble companion files.
+    :rtype: bool
+    """
+    #  macOS Finder metadata and AppleDouble files are not science products
+    return path.name == ".DS_Store" or path.name.startswith("._")
+
+
+def discover_output_telescopes(xga_out_root: Path) -> list[str]:
+    """
+    Discover telescope directories present in the XGA output tree.
+
+    :param Path xga_out_root: Root directory containing per-telescope output directories.
+    :return: Sorted telescope directory names.
+    :rtype: list[str]
+    """
+    #  Discover directories dynamically so newly supported missions are not silently skipped
+    return sorted(path.name for path in xga_out_root.iterdir() if path.is_dir())
 
 
 def _is_needed_by_any_test_group(
@@ -182,17 +209,32 @@ def _collect_xga_output_files(repo_root: Path) -> list[Path]:
     if not xga_out_root.is_dir():
         return []
 
+    #  Build the archive through two paths: missions with explicit filtering rules use inventory-driven selection,
+    #  while other discovered missions retain their products so future telescope support does not silently drop data
     selected: set[Path] = set()
-    for tel in ("xmm", "erass"):
+    for tel in discover_output_telescopes(xga_out_root):
         tel_dir = xga_out_root / tel
         if not tel_dir.is_dir():
+            continue
+
+        if tel not in FILTERED_OUTPUT_TELESCOPES:
+            #  No mission-specific filtering rules exist for this telescope. Preserve its products while still
+            #  excluding transient directories, calibration indices, and OS metadata
+            selected.update(
+                path.relative_to(repo_root)
+                for path in tel_dir.rglob("*")
+                if path.is_file()
+                and not any(part.startswith("tempdir_") for part in path.parts)
+                and path.name not in ("ccf.mif", "ccf.cif")
+                and not is_os_metadata_file(path)
+            )
             continue
 
         # Include all pre-generated XSPEC fit outputs and inventories (consumed by sourcetools-physics)
         xspec_dir = tel_dir / "XSPEC"
         if xspec_dir.is_dir():
             for path in xspec_dir.rglob("*"):
-                if path.is_file() and path.name != ".DS_Store":
+                if path.is_file() and not is_os_metadata_file(path):
                     selected.add(path.relative_to(repo_root))
 
         # For each per-ObsID and 'combined' directory, inspect inventory.csv and collect only the files belonging
@@ -209,10 +251,12 @@ def _collect_xga_output_files(repo_root: Path) -> list[Path]:
             if not inv_path.is_file():
                 continue
 
+            #  Collect companion files alongside each retained inventory row while excluding calibration indices
+            #  and operating-system metadata that should never be packaged
             all_dir_files = {
                 p.relative_to(child_dir).as_posix()
                 for p in child_dir.rglob("*")
-                if p.is_file() and p.name not in ("ccf.mif", "ccf.cif", ".DS_Store")
+                if p.is_file() and p.name not in ("ccf.mif", "ccf.cif") and not is_os_metadata_file(p)
             }
             keep_rel_files: set[str] = {"inventory.csv"}
             #  Read inventory fields as strings so ObsIDs with leading zeroes and empty fields are preserved. Convert
@@ -400,9 +444,13 @@ def _filter_xga_output_for_group(repo_root: Path, test_group: str) -> None:
     removed_files = 0
     removed_rows = 0
 
-    for tel in ("xmm", "erass"):
+    for tel in discover_output_telescopes(xga_out_root):
         tel_dir = xga_out_root / tel
         if not tel_dir.is_dir():
+            continue
+
+        if tel not in FILTERED_OUTPUT_TELESCOPES:
+            #  No mission-specific filtering rules exist for this telescope, so leave its products untouched
             continue
 
         # 1. Remove pre-generated XSPEC fit results and saved 1D/3D profiles for every group except
@@ -623,12 +671,13 @@ def extract_assets(
                 ccf_index.unlink()
                 print(f"Removed pre-generated calibration index {ccf_index} so SAS regenerates it in CI")
 
-    # Remove any macOS .DS_Store files that may have been packaged in an archive
+    #  Remove operating-system metadata files that may have been packaged in an archive, including Finder metadata
+    #  and AppleDouble companion files
     xga_out_root = repo_root / "tests" / "test_data" / "xga_output"
     if xga_out_root.is_dir():
-        for ds_store in xga_out_root.rglob(".DS_Store"):
-            if ds_store.is_file():
-                ds_store.unlink()
+        for path in xga_out_root.rglob("*"):
+            if path.is_file() and is_os_metadata_file(path):
+                path.unlink()
 
     # If a specific CI test group was requested, prune tests/test_data/xga_output/ to the products for that group
     if test_group is not None:
