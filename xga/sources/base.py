@@ -8442,19 +8442,21 @@ class BaseSource:
                         )
                         obs_inst.append([obs_id, inst])
 
-                # Make our storage lists into arrays, easier to work with that way
-                obs_inst = np.array(obs_inst)  # type: ignore[assignment]
-                snrs = np.array(snrs)  # type: ignore[assignment]
+                # Make our storage lists into arrays, easier to work with that way. The arrays are kept in
+                #  separate variables so the list types inferred from the append loops above are not
+                #  overwritten, which would leave the re-ordering below indexing a list with an array
+                obs_inst_arr = np.array(obs_inst)
+                snrs_arr = np.array(snrs)
 
                 # We want to order the output by SNR, with the lowest being first and the highest being last, so we
                 #  use a numpy function to output the index order needed to re-order our two arrays
-                reorder_snrs = np.argsort(snrs)
+                reorder_snrs = np.argsort(snrs_arr)
                 # Then we use that to re-order them
-                snrs = snrs[reorder_snrs]  # type: ignore[assignment]
-                obs_inst = obs_inst[reorder_snrs]
+                snrs_arr = snrs_arr[reorder_snrs]
+                obs_inst_arr = obs_inst_arr[reorder_snrs]
 
-                obs_inst_dict[tel] = obs_inst
-                snrs_dict[tel] = snrs
+                obs_inst_dict[tel] = obs_inst_arr
+                snrs_dict[tel] = snrs_arr
             except NoProductAvailableError:
                 if not stacked_inst:
                     warn(
