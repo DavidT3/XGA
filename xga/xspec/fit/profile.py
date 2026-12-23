@@ -114,6 +114,8 @@ def single_temp_apec_profile(
     #  spectrum fit to be the start values for the cross-arf-ENABLED fit we're about to do. So we will recursively
     #  call this function and fix the fit config information.
     if use_cross_arf and first_fit_start_pars:
+        # Forward the spectral selection options so the preliminary non-cross-ARF fit uses the same spectra and
+        #  telescopes as the requested cross-ARF fit. Was tracked in issue #1667.
         single_temp_apec_profile(
             sources,
             radii,
@@ -374,10 +376,10 @@ def single_temp_apec_profile(
                         fit_confs.append(fit_conf)
                         inv_ents.append(inv_ent)
 
-                # If all annuli in this AnnularSpectra already have fit results loaded (e.g. from XSPEC inventory.csv
-                #  during source initialization when load_profiles=False), @xspec_call will skip post-fit result
-                #  ingestion; ensure the corresponding 1D temperature, normalisation, and metallicity profiles are
-                #  generated and attached to the source object
+                #  If every annulus already has results for this model and fit configuration, no XSPEC scripts are
+                #  queued and @xspec_call skips its usual post-fit processing. Generate and attach the corresponding
+                #  1D profiles here so loading pre-existing fits does not leave the source without profiles. Metallicity
+                #  is included when that parameter is present in the stored results.
                 if existing_ann_fits:
                     temp_prof = ann_spec.generate_profile(model, "kT", "keV", fit_conf=fit_conf)
                     source.update_products(temp_prof)
@@ -574,9 +576,9 @@ def single_temp_apec_profile(
                     fit_confs.append(fit_conf)
                     inv_ents.append(inv_ent)
                 else:
-                    # If the cross-ARF fit results are already loaded onto ann_spec (e.g. from XSPEC inventory.csv
-                    #  when load_profiles=False), ensure the 1D temperature, normalisation, and metallicity profiles
-                    #  are generated and attached to the source object
+                    #  If the cross-ARF results are already loaded, no script is queued and @xspec_call skips post-fit
+                    #  ingestion. Recreate the 1D profiles from those results so cached fits have the same source products
+                    #  as freshly executed fits; include metallicity when it is available.
                     temp_prof = ann_spec.generate_profile(model, "kT", "keV", fit_conf=fit_conf)
                     source.update_products(temp_prof)
 
