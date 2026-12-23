@@ -8530,8 +8530,10 @@ class BaseSource:
                         cnts.append(self.get_counts(outer_radius, tel, self.default_coord, lo_en, hi_en, obs_id, inst))
                         obs_inst.append([obs_id, inst])
 
-                # Make our storage lists into arrays, easier to work with that way
-                obs_inst = np.array(obs_inst)  # type: ignore[assignment]
+                # Make our storage lists into arrays, easier to work with that way. The ObsID-instrument
+                #  array is kept in a separate variable so the list type inferred above is not overwritten
+                #  by the array conversion, which would leave the re-ordering below indexing a list
+                obs_inst_arr = np.array(obs_inst)
                 cnts = Quantity(cnts)  # type: ignore[assignment]
 
                 # We want to order the output by counts, with the lowest being first and the highest being last, so we
@@ -8539,9 +8541,9 @@ class BaseSource:
                 reorder_cnts = np.argsort(cnts)
                 # Then we use that to re-order them
                 cnts = cnts[reorder_cnts]
-                obs_inst = obs_inst[reorder_cnts]
+                obs_inst_arr = obs_inst_arr[reorder_cnts]
 
-                obs_inst_dict[tel] = obs_inst
+                obs_inst_dict[tel] = obs_inst_arr
                 cnts_dict[tel] = cnts
             except NoProductAvailableError:
                 if not stacked_inst:
