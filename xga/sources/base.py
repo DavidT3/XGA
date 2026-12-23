@@ -7373,9 +7373,10 @@ class BaseSource:
             for incr, par_index in enumerate(fit_data[p_key]):
                 new_data[incr, :] = fit_data[p_key][par_index]
 
-            # Just makes the output a little nicer if there is only one entry
+            # Just makes the output a little nicer if there is only one entry. The result is annotated
+            #  as a plain ndarray because it is either a 1D row (new_data[0]) or the whole 2D array
             if new_data.shape[0] == 1:
-                out_arr = new_data[0]
+                out_arr: np.ndarray = new_data[0]
             else:
                 out_arr = new_data
 
