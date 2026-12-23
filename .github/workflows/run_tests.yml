@@ -280,7 +280,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /tmp/xga-release-assets
-          key: xga-release-assets-${{ env.TEST_DATA_TAG }}-v2
+          key: xga-release-assets-${{ env.TEST_DATA_TAG }}-apec-${{ env.XSPEC_APEC_VERSION }}-v2
 
       # On a cache miss, download the xga-test-*.tar.gz archives (including the configured XSPEC APEC archive)
       #  from the TEST_DATA_TAG GitHub Release
@@ -430,7 +430,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /tmp/xga-release-assets
-          key: xga-release-assets-${{ env.TEST_DATA_TAG }}-v2
+          key: xga-release-assets-${{ env.TEST_DATA_TAG }}-apec-${{ env.XSPEC_APEC_VERSION }}-v2
 
       - name: Download test data release assets if not cached
         env:
