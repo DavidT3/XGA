@@ -2828,10 +2828,12 @@ class HydrostaticMass(BaseProfile1D):
         else:
             bar_frac_dist = gas_mass_dist / hy_mass_dist
 
-        bfrac_med = np.nanpercentile(bar_frac_dist, 50, axis=0)
-        bfrac_lower = bfrac_med - np.nanpercentile(bar_frac_dist, lower, axis=0)
-        bfrac_upper = np.nanpercentile(bar_frac_dist, upper, axis=0) - bfrac_med
-        bar_frac_res = Quantity([bfrac_med.value, bfrac_lower.value, bfrac_upper.value])
+        #  Percentiles are taken on the raw values because mypy types np.nanpercentile to return a plain
+        #  ndarray, so taking percentiles of the Quantity itself would lose the .value accessor
+        bfrac_med = np.nanpercentile(bar_frac_dist.value, 50, axis=0)
+        bfrac_lower = bfrac_med - np.nanpercentile(bar_frac_dist.value, lower, axis=0)
+        bfrac_upper = np.nanpercentile(bar_frac_dist.value, upper, axis=0) - bfrac_med
+        bar_frac_res = Quantity([bfrac_med, bfrac_lower, bfrac_upper])
 
         return bar_frac_res, bar_frac_dist
 
