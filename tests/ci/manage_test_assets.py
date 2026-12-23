@@ -26,13 +26,21 @@ _DEFAULT_FORNAX_MODELDATA_DIR = Path("/shared-storage/support-data/heasoft-6.36/
 
 # Valid GitHub Actions test group names for per-group xga_output filtering
 VALID_TEST_GROUPS: tuple[str, ...] = (
+    #  Core source, product, source, sample, and model tests
     "core-and-product-tests",
+    #  XMM photometry and light-curve tests
     "sas-phot-lc",
+    #  XMM spectroscopy tests
     "sas-spec",
+    #  eROSITA photometry, light-curve, and miscellaneous tests
     "esass-phot-lc-misc",
+    #  eROSITA spectroscopy tests
     "esass-spec",
+    #  Global XSPEC fitting tests
     "xspec-general-fit",
+    #  Annular and cross-ARF profile fitting tests
     "xspec-profile-fit",
+    #  Higher-level physical analysis tests
     "sourcetools-physics",
 )
 
@@ -88,7 +96,7 @@ def discover_output_telescopes(xga_out_root: Path) -> list[str]:
     return sorted(path.name for path in xga_out_root.iterdir() if path.is_dir())
 
 
-def _is_needed_by_any_test_group(
+def is_needed_by_any_test_group(
     tel: str,
     dir_name: str,
     row: dict[str, str],
@@ -99,7 +107,7 @@ def _is_needed_by_any_test_group(
     endpoints of generation or fitting tests, such as non-``0.5-2.0 keV`` images/exposure maps, PSF grids,
     PSF-corrected images, ungrouped/non-default spectra, and sample annular spectrum endpoints).
 
-    :param str tel: Telescope directory name (``"xmm"`` or ``"erass"``).
+    :param str tel: Telescope directory name.
     :param str dir_name: Subdirectory name under ``<tel>`` (an ObsID or ``"combined"``).
     :param dict[str, str] row: Parsed ``inventory.csv`` row.
     :return: ``True`` if the product is consumed as an input by at least one CI test group.
@@ -134,7 +142,7 @@ def _is_needed_by_any_test_group(
     return False
 
 
-def _collect_daxa_test_files(repo_root: Path) -> list[Path]:
+def collect_daxa_test_files(repo_root: Path) -> list[Path]:
     """
     Collect the minimal subset of processed DAXA observation files and XGA test census/blacklist CSVs
     required by ``tests/test_data/config/xga.cfg``.
@@ -193,7 +201,7 @@ def _collect_daxa_test_files(repo_root: Path) -> list[Path]:
     return sorted(set(selected))
 
 
-def _collect_xga_output_files(repo_root: Path) -> list[Path]:
+def collect_xga_output_files(repo_root: Path) -> list[Path]:
     """
     Collect pre-generated files under ``tests/test_data/xga_output/`` that are required as inputs by at least
     one GitHub Actions test group, excluding transient ``tempdir_*`` working directories, machine-specific
@@ -263,8 +271,8 @@ def _collect_xga_output_files(repo_root: Path) -> list[Path]:
             #  rows to dictionaries so the existing filtering and companion-file helpers can be reused unchanged
             inventory = pd.read_csv(inv_path, dtype=str, keep_default_na=False)
             for row in inventory.to_dict(orient="records"):
-                if _is_needed_by_any_test_group(tel, child_dir.name, row):
-                    keep_rel_files |= _claimed_files_for_row(row, all_dir_files)
+                if is_needed_by_any_test_group(tel, child_dir.name, row):
+                    keep_rel_files |= claimed_files_for_row(row, all_dir_files)
 
             for rel_fn in keep_rel_files:
                 target = child_dir / rel_fn
@@ -274,7 +282,7 @@ def _collect_xga_output_files(repo_root: Path) -> list[Path]:
     return sorted(selected)
 
 
-def _should_keep_inventory_row(
+def should_keep_inventory_row(
     test_group: str,
     tel: str,
     dir_name: str,
@@ -285,7 +293,7 @@ def _should_keep_inventory_row(
     retained for the specified GitHub Actions ``test_group``.
 
     :param str test_group: Name of the GitHub Actions test group (one of ``VALID_TEST_GROUPS``).
-    :param str tel: Telescope directory name (``"xmm"`` or ``"erass"``).
+    :param str tel: Telescope directory name.
     :param str dir_name: Subdirectory name under ``<tel>`` (an ObsID or ``"combined"``).
     :param dict[str, str] row: Parsed ``inventory.csv`` row.
     :return: ``True`` if the product row and its files should be kept on disk for ``test_group``.
@@ -293,7 +301,7 @@ def _should_keep_inventory_row(
     """
     # Exclude any inventory row whose files are purely test endpoints and are omitted when packaging
     #  xga-test-xga-output.tar.gz
-    if not _is_needed_by_any_test_group(tel, dir_name, row):
+    if not is_needed_by_any_test_group(tel, dir_name, row):
         return False
 
     # The sourcetools-physics group runs higher-level physical measurements (radial_brightness, deprojection,
@@ -362,7 +370,7 @@ def _should_keep_inventory_row(
     return False
 
 
-def _claimed_files_for_row(row: dict[str, str], dir_files: set[str]) -> set[str]:
+def claimed_files_for_row(row: dict[str, str], dir_files: set[str]) -> set[str]:
     """
     Return the set of filenames inside a single ``<tel>/<obs_id_or_combined>/`` directory that belong to a
     kept ``inventory.csv`` row (including companion background, response, cross-ARF, detector map, and log files).
@@ -426,7 +434,7 @@ def _claimed_files_for_row(row: dict[str, str], dir_files: set[str]) -> set[str]
     return claimed & dir_files
 
 
-def _filter_xga_output_for_group(repo_root: Path, test_group: str) -> None:
+def filter_xga_output_for_group(repo_root: Path, test_group: str) -> None:
     """
     Prune ``tests/test_data/xga_output/`` in place (both ``inventory.csv`` entries and files on disk) so that
     only the pre-generated products appropriate for ``test_group`` remain visible to XGA.
@@ -478,6 +486,7 @@ def _filter_xga_output_for_group(repo_root: Path, test_group: str) -> None:
             fieldnames = list(inventory.columns)
             rows = inventory.to_dict(orient="records")
 
+            #  Filter rows for this test group and remove duplicate registrations while preserving original order
             kept_rows: list[dict[str, str]] = []
             seen_keys: set[tuple[str, str, str, str, str]] = set()
             for row in rows:
@@ -499,7 +508,7 @@ def _filter_xga_output_for_group(repo_root: Path, test_group: str) -> None:
                 if dedup_key in seen_keys:
                     removed_rows += 1
                     continue
-                if _should_keep_inventory_row(test_group, tel, child_dir.name, row):
+                if should_keep_inventory_row(test_group, tel, child_dir.name, row):
                     seen_keys.add(dedup_key)
                     kept_rows.append(row)
                 else:
@@ -508,13 +517,15 @@ def _filter_xga_output_for_group(repo_root: Path, test_group: str) -> None:
             #  Rewrite inventory.csv with only the kept, deduplicated rows while preserving column order
             pd.DataFrame(kept_rows, columns=fieldnames).to_csv(inv_path, index=False)
 
-            # Determine which files in child_dir belong to the kept rows (always keeping inventory.csv)
+            #  Determine which files belong to retained rows, including companion spectra, responses, and logs.
+            #  The inventory itself is always retained so subsequent product lookup remains possible
             all_dir_files = {p.relative_to(child_dir).as_posix() for p in child_dir.rglob("*") if p.is_file()}
             keep_files: set[str] = {"inventory.csv"}
             for row in kept_rows:
-                keep_files |= _claimed_files_for_row(row, all_dir_files)
+                keep_files |= claimed_files_for_row(row, all_dir_files)
 
-            # Delete all unclaimed files in child_dir
+            #  Delete unclaimed files so products outside this test group cannot be loaded through stale inventory
+            #  entries or leftover files
             for rel_fn in sorted(all_dir_files - keep_files):
                 target = child_dir / rel_fn
                 if target.is_file():
@@ -527,7 +538,7 @@ def _filter_xga_output_for_group(repo_root: Path, test_group: str) -> None:
     )
 
 
-def _resolve_local_heasoft_modeldata_dir(explicit_dir: Path | None = None) -> Path | None:
+def resolve_local_heasoft_modeldata_dir(explicit_dir: Path | None = None) -> Path | None:
     """
     Locate the local HEASoft ``spectral/modelData`` directory containing the configured XSPEC APEC tables.
 
@@ -574,7 +585,7 @@ def package_assets(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Package the slimmed DAXA processed observation files preserving paths relative to repo_root
-    daxa_files = _collect_daxa_test_files(repo_root)
+    daxa_files = collect_daxa_test_files(repo_root)
     if daxa_files:
         daxa_tar_path = output_dir / DAXA_ARCHIVE_NAME
         with tarfile.open(daxa_tar_path, "w:gz") as tar:
@@ -583,7 +594,7 @@ def package_assets(
         print(f"Packaged {len(daxa_files)} files into {daxa_tar_path}")
 
     # Package the pre-generated XGA products in tests/test_data/xga_output/ preserving paths relative to repo_root
-    xga_files = _collect_xga_output_files(repo_root)
+    xga_files = collect_xga_output_files(repo_root)
     if xga_files:
         xga_tar_path = output_dir / XGA_OUTPUT_ARCHIVE_NAME
         with tarfile.open(xga_tar_path, "w:gz") as tar:
@@ -593,7 +604,7 @@ def package_assets(
 
     # Package the configured XSPEC APEC continuum and line FITS tables so CI jobs can extract them from the GitHub
     #  Release without querying HEASARC on cache misses
-    modeldata_dir = _resolve_local_heasoft_modeldata_dir(heasoft_modeldata_dir)
+    modeldata_dir = resolve_local_heasoft_modeldata_dir(heasoft_modeldata_dir)
     if modeldata_dir is not None:
         apec_tar_path = output_dir / XSPEC_APEC_ARCHIVE_NAME
         with tarfile.open(apec_tar_path, "w:gz") as tar:
@@ -607,7 +618,7 @@ def package_assets(
         )
 
 
-def _safe_extract_tar(tar_path: Path, dest_dir: Path) -> None:
+def safe_extract_tar(tar_path: Path, dest_dir: Path) -> None:
     """
     Safely extract a ``.tar.gz`` archive into ``dest_dir`` using Python's ``data`` extraction filter.
 
@@ -649,14 +660,14 @@ def extract_assets(
         archive_path = assets_dir / repo_archive
         if archive_path.is_file():
             print(f"Extracting {archive_path} into {repo_root}")
-            _safe_extract_tar(archive_path, repo_root)
+            safe_extract_tar(archive_path, repo_root)
 
     # If the configured XSPEC APEC archive is present and the parent HEASoft spectral directory exists (as inside the
     #  Fornax container), extract the APEC continuum and line tables directly into xspec_modeldata_dir
     apec_archive_path = assets_dir / XSPEC_APEC_ARCHIVE_NAME
     if apec_archive_path.is_file() and xspec_modeldata_dir.parent.is_dir():
         print(f"Extracting {apec_archive_path} into {xspec_modeldata_dir}")
-        _safe_extract_tar(apec_archive_path, xspec_modeldata_dir)
+        safe_extract_tar(apec_archive_path, xspec_modeldata_dir)
 
     # Remove any pre-generated XMM-Newton calibration index files (ccf.mif and per-ObsID ccf.cif) present in
     #  already-uploaded xga_output archives so XGA's mifbuild and cifbuild wrappers generate fresh indices
@@ -681,7 +692,7 @@ def extract_assets(
 
     # If a specific CI test group was requested, prune tests/test_data/xga_output/ to the products for that group
     if test_group is not None:
-        _filter_xga_output_for_group(repo_root, test_group)
+        filter_xga_output_for_group(repo_root, test_group)
 
 
 def main() -> None:
