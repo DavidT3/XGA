@@ -108,7 +108,7 @@ Note that GitHub Actions caches the downloaded release assets under the key `xga
 
 While the uploaded `xga-test-xga-output.tar.gz` release archive contains the complete set of pre-generated XGA products and XSPEC fit outputs across the test suite, passing the full `xga_output` directory into every CI job would cause mission generation and XSPEC fitting tests to detect existing products in `inventory.csv` and short-circuit without actually running SAS, eSASS, or XSPEC. Conversely, starting downstream fitting and physics jobs from a completely empty `xga_output` directory forces them to spend most of their runtime regenerating prerequisite images and spectra (causing `xspec-general-fit` to exceed the 350-minute job timeout).
 
-To balance test fidelity with CI runtime efficiency, `.github/workflows/run_tests.yml` passes `--test-group <group>` to `python tests/ci/manage_test_assets.py extract`. After extracting `xga-test-xga-output.tar.gz`, `_filter_xga_output_for_group()` prunes both the files on disk and the rows in every `inventory.csv` so each of the 8 test groups only sees the pre-generated files justified by its tests:
+To balance test fidelity with CI runtime efficiency, `.github/workflows/run_tests.yml` passes `--test-group <group>` to `python tests/ci/manage_test_assets.py extract`. After extracting `xga-test-xga-output.tar.gz`, `filter_xga_output_for_group()` prunes both the files on disk and the rows in every `inventory.csv` so each of the 8 test groups only sees the pre-generated files justified by its tests:
 
 | Test Group | Retained `xga_output` Products | Omitted `xga_output` Products & Justification |
 | :--- | :--- | :--- |
