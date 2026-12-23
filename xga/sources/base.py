@@ -3029,13 +3029,14 @@ class BaseSource:
                 # Hopefully this bodge doesn't have any unforeseen consequences
                 if reg_dict[tel][obs_id][0] is not None and len(reg_dict[tel][obs_id]) > 1:
                     # Quickly calculating the distance between source and center of regions, then sorting
-                    # and getting indices. Then we only match to the closest 5 regions.
-                    diff_sort = np.array(
-                        [
-                            _dist_from_source(*self._ra_dec, r)  # type: ignore[call-arg]
-                            for r in reg_dict[tel][obs_id]
-                        ]
-                    ).argsort()
+                    # and getting indices. Then we only match to the closest 5 regions. The distances are
+                    #  bound to a typed list first so mypy resolves np.array against a concrete list type
+                    #  rather than falling back to List[Never] on the bare comprehension
+                    distances: list[float] = [
+                        _dist_from_source(*self._ra_dec, r)  # type: ignore[call-arg]
+                        for r in reg_dict[tel][obs_id]
+                    ]
+                    diff_sort = np.array(distances).argsort()
 
                     # Unfortunately, due to a limitation of the regions module, we need images
                     #  to do this contains match...
