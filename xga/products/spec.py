@@ -3657,7 +3657,8 @@ class AnnularSpectra(BaseAggregateProduct):
 
         # Read out into variable for readabilities sake
         fit_data = self._fit_results[annulus_ident][model][fit_conf]
-        proc_data = {}  # Where the output will ive
+        # Where the output will be written to; values are either 1D arrays (single entry) or 2D arrays
+        proc_data: dict[str, np.ndarray] = {}
         for p_key in fit_data:
             # Used to shape the numpy array the data is transferred into
             num_entries = len(fit_data[p_key])

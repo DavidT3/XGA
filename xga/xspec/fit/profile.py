@@ -576,9 +576,9 @@ def single_temp_apec_profile(
                     fit_confs.append(fit_conf)
                     inv_ents.append(inv_ent)
                 else:
-                    #  If the cross-ARF results are already loaded, no script is queued and @xspec_call skips post-fit
-                    #  ingestion. Recreate the 1D profiles from those results so cached fits have the same source products
-                    #  as freshly executed fits; include metallicity when it is available.
+                    #  If the cross-ARF results are already loaded, no script is queued and @xspec_call skips
+                    #  post-fit ingestion. Recreate the 1D profiles from those results so cached fits have the
+                    #  same source products as freshly executed fits; include metallicity when it is available.
                     temp_prof = ann_spec.generate_profile(model, "kT", "keV", fit_conf=fit_conf)
                     source.update_products(temp_prof)
 
