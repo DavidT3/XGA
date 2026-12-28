@@ -6,7 +6,7 @@
 import unittest
 import warnings
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from astropy.units import Quantity
 
@@ -19,6 +19,53 @@ from xga.products.spec import Spectrum
 from xga.sources.base import BaseSource
 
 from .. import EXPECTED_ERO_OBS, EXPECTED_XMM_OBS, SRC_INFO, get_test_source
+
+
+class TestSNRRanking(unittest.TestCase):
+    """Exercise the ranking without observational data or ratemaps."""
+
+    def setUp(self) -> None:
+        """Provide the source properties that the ranking uses."""
+        self.source = BaseSource.__new__(BaseSource)
+        self.source._obs = {"xmm": {"obs1": ["pn", "mos1"]}, "erass": {"obs2": ["TM1"]}}
+        self.source.default_coord = Quantity([0, 0], "deg")
+        self.source._peak_lo_en = Quantity(0.5, "keV")
+        self.source._peak_hi_en = Quantity(2.0, "keV")
+
+    def test_ranking_preserves_negative_snr_and_observation_pairs(self) -> None:
+        """Pass allow_negative to get_snr while leaving PSF correction at its default."""
+        source = self.source
+        with patch.object(source, "get_snr", autospec=True, side_effect=[3, -2]) as get_snr:
+            pairs, snrs = source.snr_ranking("r500", telescope="xmm", allow_negative=True)
+
+        self.assertEqual(pairs["xmm"].tolist(), [["obs1", "mos1"], ["obs1", "pn"]])
+        self.assertEqual(snrs["xmm"].tolist(), [-2, 3])
+        get_snr.assert_has_calls(
+            [
+                call(
+                    "r500",
+                    "xmm",
+                    source.default_coord,
+                    source._peak_lo_en,
+                    source._peak_hi_en,
+                    "obs1",
+                    instrument,
+                    allow_negative=True,
+                )
+                for instrument in ("pn", "mos1")
+            ]
+        )
+
+    def test_ranking_accepts_a_telescope_list_for_stacked_observations(self) -> None:
+        """Rank the requested telescope's observation using its stacked instrument map."""
+        source = self.source
+        with patch.object(source, "get_snr", autospec=True, return_value=4) as get_snr:
+            pairs, snrs = source.snr_ranking("r500", telescope=["erass"], stacked_inst=True)
+
+        self.assertEqual(list(pairs), ["erass"])
+        self.assertEqual(pairs["erass"].tolist(), [["obs2", "combined"]])
+        self.assertEqual(snrs["erass"].tolist(), [4])
+        get_snr.assert_called_once()
 
 
 class TestBaseSource(unittest.TestCase):
