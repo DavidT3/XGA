@@ -8402,6 +8402,8 @@ class BaseSource:
         #  telescopes associated with this source
         if telescope is None:
             telescope = self.telescopes
+        # Catches the possibility of a single string name being passed and turns into a list with one element, as
+        #  we wish to be able to iterate through it
         elif isinstance(telescope, str):
             telescope = [telescope]
 
