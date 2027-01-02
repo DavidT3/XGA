@@ -41,6 +41,48 @@ class TestBaseSource(unittest.TestCase):
         self.assertEqual(EXPECTED_ERO_OBS, ero_obs)
         self.assertEqual(EXPECTED_XMM_OBS, xmm_obs)
 
+    def test_snr_ranking_allow_negative(self) -> None:
+        """Check that ranking allows negative pixels after background subtraction."""
+        # Some pixels in the source aperture fall below the estimated background. Keeping those
+        #  pixels changes the measured SNR, even though the cluster itself has a positive SNR.
+        obs_id = "0401040101"
+        expected = self.src.get_snr("r500", telescope="xmm", obs_id=obs_id, inst="pn", allow_negative=True)
+        clipped = self.src.get_snr("r500", telescope="xmm", obs_id=obs_id, inst="pn")
+        self.assertLess(expected, clipped)
+
+        # Passing allow_negative in the psf_corr slot used to request PSF-corrected ratemaps instead.
+        pairs, snrs = self.src.snr_ranking("r500", telescope="xmm", allow_negative=True)
+        self.assertIn("xmm", pairs)
+        pn_index = pairs["xmm"].tolist().index([obs_id, "pn"])
+        self.assertAlmostEqual(snrs["xmm"][pn_index], expected)
+
+    def test_snr_ranking_stacked_instruments(self) -> None:
+        """Rank each eRASS observation once when the instruments are stacked."""
+        # The test source has both XMM and eRASS data. Request just eRASS as a list, as each
+        #  of its sky tiles has a single ratemap combining all seven telescope modules.
+        pairs, snrs = self.src.snr_ranking("r500", telescope=["erass"], stacked_inst=True)
+        self.assertEqual(set(pairs), {"erass"})
+        self.assertEqual(set(snrs), {"erass"})
+        self.assertCountEqual(pairs["erass"].tolist(), [[obs_id, "combined"] for obs_id in EXPECTED_ERO_OBS])
+        self.assertEqual(len(snrs["erass"]), len(EXPECTED_ERO_OBS))
+
+    def test_snr_ranking_order(self) -> None:
+        """Check that each XMM ObsID and instrument stays paired with its SNR in ascending order."""
+        # Measure each instrument separately so that sorting just the SNRs and leaving the
+        #  ObsID-instrument pairs in their original order would fail this test.
+        expected = {
+            (obs_id, inst): self.src.get_snr("r500", telescope="xmm", obs_id=obs_id, inst=inst)
+            for obs_id, instruments in self.src.instruments["xmm"].items()
+            for inst in instruments
+        }
+        pairs, snrs = self.src.snr_ranking("r500", telescope="xmm")
+        ranked_pairs = [tuple(pair) for pair in pairs["xmm"]]
+        self.assertCountEqual(ranked_pairs, expected.keys())
+        self.assertEqual(snrs["xmm"].tolist(), sorted(snrs["xmm"]))
+        for pair, snr in zip(ranked_pairs, snrs["xmm"], strict=True):
+            with self.subTest(obs_id=pair[0], inst=pair[1]):
+                self.assertAlmostEqual(snr, expected[pair])
+
     def test_obs_modes(self) -> None:
         """Verify that BaseSource.obs_modes returns expected OBS_MODE, DATAMODE, and SUBMODE values per instrument."""
         modes = self.src.obs_modes

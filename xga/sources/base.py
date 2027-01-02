@@ -8402,9 +8402,6 @@ class BaseSource:
         #  telescopes associated with this source
         if telescope is None:
             telescope = self.telescopes
-        elif isinstance(telescope, str):
-            telescope = [telescope]
-
         # Catches the possibility of a single string name being passed and turns into a list with one element, as
         #  we wish to be able to iterate through it
         elif isinstance(telescope, str):
@@ -8437,7 +8434,14 @@ class BaseSource:
                         #  ObsID-inst combo into their respective lists
                         snrs.append(
                             self.get_snr(
-                                outer_radius, tel, self.default_coord, lo_en, hi_en, obs_id, inst, allow_negative
+                                outer_radius,
+                                telescope=tel,
+                                central_coord=self.default_coord,
+                                lo_en=lo_en,
+                                hi_en=hi_en,
+                                obs_id=obs_id,
+                                inst=inst,
+                                allow_negative=allow_negative,
                             )
                         )
                         obs_inst.append([obs_id, inst])
