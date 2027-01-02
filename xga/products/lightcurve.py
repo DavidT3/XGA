@@ -1763,47 +1763,32 @@ class AggregateLightCurve(BaseAggregateProduct):
             try:
                 # Grab the light curves, but catch if there isn't an entry for the chosen instrument for this
                 #  time chunk and handle it gracefully
-                rel_lc = self.get_lightcurves(tc_id, inst=inst, telescope=telescope)
+                rel_lcs = self.get_lightcurves(tc_id, inst=inst, telescope=telescope)
             except NotAssociatedError:
                 continue
 
-            #  TODO(#1688): get_lightcurves can return a list when several ObsIDs of this telescope+instrument
-            #  share a time chunk; iterate over the result instead of assuming a single curve once fixed
-            # Append the current time chunk's chosen instrument's GTIs to the list
-            if which_gti == "src":
-                rel_gti = rel_lc.src_gti  # type: ignore[attr-defined]
-            elif which_gti == "bck":
-                rel_gti = rel_lc.bck_gti  # type: ignore[attr-defined]
-
-            gtis.append(rel_gti)
-            rel_tc = np.full(len(rel_gti), tc_id)
-
-            tc_data.append(rel_tc)
+            if isinstance(rel_lcs, LightCurve):
+                rel_lcs = [rel_lcs]
+            for rel_lc in rel_lcs:
+                rel_gti = rel_lc.src_gti if which_gti == "src" else rel_lc.bck_gti
+                gtis.append(rel_gti)
+                tc_data.append(np.full(len(rel_gti), tc_id))
 
         # Concatenate the lists of GTIs and chunk IDs to form a single array of GTIs and chunk IDs
         return np.concatenate(gtis), np.concatenate(tc_data)
 
     # Then define user-facing methods
-    # @overload signatures allow Mypy to infer that get_lightcurves returns a single LightCurve (rather than
-    #  list[LightCurve] | LightCurve) when inst and either telescope or obs_id are explicitly provided
+    # Only a fully specified observation, instrument, telescope and chunk identify a single curve.
     @overload
-    def get_lightcurves(
-        self, time_chunk_id: None, obs_id: str | None = None, *, inst: str, telescope: str
-    ) -> list[LightCurve]: ...
+    def get_lightcurves(self, time_chunk_id: int, obs_id: str, inst: str, telescope: str) -> LightCurve: ...
 
     @overload
     def get_lightcurves(
-        self, time_chunk_id: int, obs_id: str | None = None, *, inst: str, telescope: str
-    ) -> LightCurve: ...
-
-    @overload
-    def get_lightcurves(
-        self, time_chunk_id: int, obs_id: str, inst: str, telescope: str | None = None
-    ) -> LightCurve: ...
-
-    @overload
-    def get_lightcurves(
-        self, time_chunk_id: int, obs_id: str | None = None, inst: str | None = None, telescope: str | None = None
+        self,
+        time_chunk_id: int | None = None,
+        obs_id: str | None = None,
+        inst: str | None = None,
+        telescope: str | None = None,
     ) -> list[LightCurve] | LightCurve: ...
 
     def get_lightcurves(
@@ -1967,7 +1952,7 @@ class AggregateLightCurve(BaseAggregateProduct):
             try:
                 # Grab the light curves, but catch if there isn't an entry for the chosen instrument for this
                 #  time chunk and handle it gracefully
-                rel_lc = self.get_lightcurves(tc_id, inst=inst, telescope=telescope)
+                rel_lcs = self.get_lightcurves(tc_id, inst=inst, telescope=telescope)
             except NotAssociatedError:
                 continue
 
@@ -1975,15 +1960,14 @@ class AggregateLightCurve(BaseAggregateProduct):
             #  error to their lists - the get_data method of the LightCurve class
             #  will handle fractional exposure correction and the conversion of
             #  times to date-times (if the user requested that)
-            #  TODO(#1688): get_lightcurves can return a list when several ObsIDs of this telescope+instrument
-            #  share a time chunk; iterate over the result instead of assuming a single curve once fixed
-            rel_cr, rel_cr_err, rel_time = rel_lc.get_data(date_time, fracexp_corr)  # type: ignore[attr-defined]
-            rel_tc = np.full(len(rel_cr), tc_id)
-
-            cr_data.append(rel_cr)
-            cr_err_data.append(rel_cr_err)
-            t_data.append(rel_time)
-            tc_data.append(rel_tc)
+            if isinstance(rel_lcs, LightCurve):
+                rel_lcs = [rel_lcs]
+            for rel_lc in rel_lcs:
+                rel_cr, rel_cr_err, rel_time = rel_lc.get_data(date_time, fracexp_corr)
+                cr_data.append(rel_cr)
+                cr_err_data.append(rel_cr_err)
+                t_data.append(rel_time)
+                tc_data.append(np.full(len(rel_cr), tc_id))
 
         # Concatenate the light curve arrays of time, count-rate, and count-rate-error into a single
         #  array each - that is what we're going to return
