@@ -7,13 +7,13 @@
 
 name: Run XGA Test Suite
 
-# While the CI test pipeline is being dialed in, automatic push and PR-sync triggers are commented out
-#  so tests only run manually via workflow_dispatch or when one of the test-trigger labels
+# Pushes to master run the full test suite, while automatic PR-sync triggers remain commented out
+#  so pull-request tests only run manually via workflow_dispatch or when one of the test-trigger labels
 #  ('run-all-tests', 'run-core-tests', 'run-backend-tests', 'rerun-failed-tests') is added to a pull request
 on:
-  # push:
-  #   branches:
-  #     - master
+  push:
+    branches:
+      - master
   pull_request:
     types:
       # - opened
@@ -56,7 +56,8 @@ on:
 concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.ref }}-${{
-      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' ||
+       github.event_name == 'workflow_dispatch' ||
        contains(fromJSON('["run-all-tests", "run-core-tests", "run-backend-tests", "rerun-failed-tests"]'), github.event.label.name))
       && 'tests' || github.run_id
     }}
@@ -69,15 +70,17 @@ env:
   XSPEC_APEC_VERSION: "3.1.3"
 
 jobs:
-  # Resolve which core Python versions and backend test groups should run based on the workflow_dispatch
-  #  test_target input or the pull_request label ('run-all-tests', 'run-core-tests', 'run-backend-tests',
-  #  or 'rerun-failed-tests'). When 'failed-only' or 'rerun-failed-tests' is selected, this job queries
-  #  the GitHub Actions API for the most recent completed run on the same branch and filters the matrices
-  #  down to only the jobs that failed, timed out, or were cancelled.
+  # Resolve which core Python versions and backend test groups should run based on a push to master
+  #  (full suite), the workflow_dispatch test_target input, or the pull_request label
+  #  ('run-all-tests', 'run-core-tests', 'run-backend-tests', or 'rerun-failed-tests'). When
+  #  'failed-only' or 'rerun-failed-tests' is selected, this job queries the GitHub Actions API for
+  #  the most recent completed run on the same branch and filters the matrices down to only the jobs
+  #  that failed, timed out, or were cancelled.
   select-test-groups:
     name: Select Test Groups
     runs-on: ubuntu-latest
     if: >-
+      github.event_name == 'push' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
        contains(fromJSON('["run-all-tests", "run-core-tests", "run-backend-tests", "rerun-failed-tests"]'), github.event.label.name))
